@@ -4,17 +4,16 @@
  *
  * Kernel functions
  */
-#include <spede/flames.h>   // for breakpoint()
-#include <spede/stdarg.h>   // for variable argument functions (va_*)
-#include <spede/stdio.h>    // for printf
-#include <spede/string.h>   // string handling
+#include <spede/flames.h>
+#include <spede/stdarg.h>
+#include <spede/stdio.h>
+#include <spede/string.h>
 
 #include "kernel.h"
 #include "vga.h"
-#include "keyboard.h"
 
 #ifndef KERNEL_LOG_LEVEL_DEFAULT
-#define KERNEL_LOG_LEVEL_DEFAULT KERNEL_LOG_LEVEL_TRACE
+#define KERNEL_LOG_LEVEL_DEFAULT KERNEL_LOG_LEVEL_DEBUG
 #endif
 
 // Current log level
@@ -37,7 +36,20 @@ void kernel_init(void) {
  * @param ... - variable arguments to pass in to the string format
  */
 void kernel_log_error(char *msg, ...) {
-    // Implement me
+    // Return if our log level is less than error
+    if (kernel_log_level < KERNEL_LOG_LEVEL_ERROR) {
+        return;
+    }
+
+    va_list args;
+
+    printf("error: ");
+
+    va_start(args, msg);
+    vprintf(msg, args);
+    va_end(args);
+
+    printf("\n");
 }
 
 /**
@@ -47,7 +59,20 @@ void kernel_log_error(char *msg, ...) {
  * @param ... - variable arguments to pass in to the string format
  */
 void kernel_log_warn(char *msg, ...) {
-    // Implement me
+    // Return if our log level is less than warn
+    if (kernel_log_level < KERNEL_LOG_LEVEL_WARN) {
+        return;
+    }
+
+    va_list args;
+
+    printf("warn: ");
+
+    va_start(args, msg);
+    vprintf(msg, args);
+    va_end(args);
+
+    printf("\n");
 }
 
 /**
@@ -83,7 +108,20 @@ void kernel_log_info(char *msg, ...) {
  * @param ... - variable arguments to pass in to the string format
  */
 void kernel_log_debug(char *msg, ...) {
-    // Implement me
+    // Return if our log level is less than debug
+    if (kernel_log_level < KERNEL_LOG_LEVEL_DEBUG) {
+        return;
+    }
+
+    va_list args;
+
+    printf("debug: ");
+
+    va_start(args, msg);
+    vprintf(msg, args);
+    va_end(args);
+
+    printf("\n");
 }
 
 /**
@@ -93,7 +131,20 @@ void kernel_log_debug(char *msg, ...) {
  * @param ... - variable arguments to pass in to the string format
  */
 void kernel_log_trace(char *msg, ...) {
-    // Implement me
+    // Return if our log level is less than trace
+    if (kernel_log_level < KERNEL_LOG_LEVEL_TRACE) {
+        return;
+    }
+
+    va_list args;
+
+    printf("trace: ");
+
+    va_start(args, msg);
+    vprintf(msg, args);
+    va_end(args);
+
+    printf("\n");
 }
 
 /**
@@ -106,10 +157,17 @@ void kernel_log_trace(char *msg, ...) {
  * @param ... - variable arguments to pass in to the string format
  */
 void kernel_panic(char *msg, ...) {
-    // Trigger a breakpoint to inspect what caused the panic
-    kernel_break();
+    va_list args;
 
-    // Exit since this is fatal
+    printf("panic: ");
+
+    va_start(args, msg);
+    vprintf(msg, args);
+    va_end(args);
+
+    printf("\n");
+
+    breakpoint();
     exit(1);
 }
 
@@ -126,9 +184,7 @@ int kernel_get_log_level(void) {
  * @param level - the log level to set
  * @return the kernel log level
  */
-int kernel_set_log_level(log_level_t level) {
-    int prev_log_level = kernel_log_level;
-
+int kernel_set_log_level(int level) {
     if (level < KERNEL_LOG_LEVEL_NONE) {
         kernel_log_level = KERNEL_LOG_LEVEL_NONE;
     } else if (level > KERNEL_LOG_LEVEL_ALL) {
@@ -137,61 +193,10 @@ int kernel_set_log_level(log_level_t level) {
         kernel_log_level = level;
     }
 
-    if (prev_log_level != kernel_log_level) {
-        printf("<<kernel log level set to %d>>", kernel_log_level);
-    }
+    kernel_log_info("kernel log level set to %d", kernel_log_level);
 
     return kernel_log_level;
 }
-
-/**
- * Triggers a breakpoint (if running under GBD)
- */
-void kernel_break(void) {
-    breakpoint();
-}
-
-/**
- * Triggers a kernel command
- */
-void kernel_command(char c) {
-    static int kernel_escape = 0;
-
-    switch (c) {
-        case 'p':
-        case 'P':
-            // Test the kernel panic
-            kernel_panic("test panic");
-            break;
-
-        case 'b':
-        case 'B':
-            // Test a breakpoint (only valid when running with GDB)
-            kernel_break();
-            break;
-
-        // Add new commands to:
-        //  - Clear the screen (k)
-        //  - Increase the kernel log level (+)
-        //  - Decrease the kernel log level (-)
-
-        case KEY_ESCAPE:
-            // Exit the OS if we press escape three times in a row
-            kernel_escape++;
-
-            if (kernel_escape >= 3) {
-                kernel_exit();
-            }
-            break;
-
-        case KEY_NULL:
-        default:
-            kernel_escape = 0;
-            // Nothing to do
-            break;
-    }
-}
-
 
 /**
  * Exits the kernel
@@ -201,8 +206,13 @@ void kernel_exit(void) {
     printf("Exiting %s...\n", OS_NAME);
 
     // Print to the VGA display
+    vga_set_bg(VGA_COLOR_RED);
+    vga_set_fg(VGA_COLOR_WHITE);
+    vga_set_xy(0, 0);
+    vga_printf("%*s", 80, "");
+    vga_set_xy(0, 0);
+    vga_printf("Exiting %s...\n", OS_NAME);
 
     // Exit
     exit(0);
 }
-

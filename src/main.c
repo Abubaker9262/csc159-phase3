@@ -1,9 +1,4 @@
-/**
- * CPE/CSC 159 Operating System Pragmatics
- * California State University, Sacramento
- *
- * Operating system entry point
- */
+
 
 #include "interrupts.h"
 #include "kernel.h"
@@ -11,12 +6,14 @@
 #include "timer.h"
 #include "tty.h"
 #include "vga.h"
-
 #include "test.h"
 
 int main(void) {
-    // Always iniialize the kernel
+    // Always initialize the kernel
     kernel_init();
+
+kernel_log_info("Initial log level: %d", kernel_get_log_level());
+
 
     // Initialize interrupts
     interrupts_init();
@@ -36,9 +33,21 @@ int main(void) {
     // Test initialization
     test_init();
 
-    // Print a welcome message
+ // Show current log level in terminal
+    kernel_log_info("Current log level = %d", kernel_get_log_level());
+
+
+    // Print a welcome message and test instructions
     vga_printf("Welcome to %s!\n", OS_NAME);
-    vga_puts("Press a key to continue...\n");
+    vga_puts("Test keys:\n");
+    vga_puts(" - Press ESC three times to exit\n");
+    vga_puts(" - CTRL + + to increase log level\n");
+    vga_puts(" - CTRL + - to decrease log level\n");
+    vga_puts(" - Try typing to see VGA output\n");
+
+    // ✅ Log info and trace level startup messages (host console only)
+    kernel_log_info("Starting keyboard test...");
+    kernel_log_trace("Initial log level: %d", kernel_get_log_level());
 
     // Wait for a key to be pressed
     keyboard_getc();
@@ -49,9 +58,14 @@ int main(void) {
     // Enable interrupts
     interrupts_enable();
 
-    // Loop in place forever
-    while (1);
+    // Main loop to read and print keys
+    while (1) {
+        char c = keyboard_getc();
+        vga_putc(c);
+    }
 
-    // Should never get here!
-    return 0;
+kernel_log_info("Current log level = %d", kernel_get_log_level());
+
+    return 0; // Should never get here
 }
+

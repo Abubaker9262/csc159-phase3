@@ -16,6 +16,13 @@
 // VGA Data Port -> The data to be written into the register
 #define VGA_PORT_DATA 0x3D5
 
+// VGA text mode width and height
+#define VGA_WIDTH 80
+#define VGA_HEIGHT 25
+
+// Macros to make writing characters easier
+#define VGA_BASE ((unsigned short *)(0xB8000))
+
 
 // Current x position (column)
 int vga_pos_x = 0;
@@ -41,6 +48,12 @@ int vga_scroll = 0;
  *  - Clears the screen
  */
 void vga_init(void) {
+    vga_pos_x = 0;
+    vga_pos_y = 0;
+    vga_color_bg = VGA_COLOR_BLACK;
+    vga_color_fg = VGA_COLOR_LIGHT_GREY;
+    vga_cursor = 0; // default disabled
+
     kernel_log_info("Initializing VGA driver");
 
     if (vga_cursor) {
@@ -64,9 +77,9 @@ void vga_cursor_update(void) {
         unsigned short pos = vga_pos_x + vga_pos_y * VGA_WIDTH;
 
         outportb(VGA_PORT_ADDR, 0x0F);
-        outportb(VGA_PORT_DATA, (unsigned char) (pos & 0xFF));
+        outportb(VGA_PORT_DATA, (unsigned char)(pos & 0xFF));
         outportb(VGA_PORT_ADDR, 0x0E);
-        outportb(VGA_PORT_DATA, (unsigned char) ((pos >> 8) & 0xFF));
+        outportb(VGA_PORT_DATA, (unsigned char)((pos >> 8) & 0xFF));
     }
 }
 
@@ -74,13 +87,30 @@ void vga_cursor_update(void) {
  * Clears the VGA output and sets the background and foreground colors
  */
 void vga_clear(void) {
-    unsigned short *vga_buf = VGA_BASE;
+    volatile unsigned short *vga_buf = VGA_BASE;
 
-    for (unsigned int i = 0; i < (VGA_WIDTH * VGA_HEIGHT); i++) {
-        vga_buf[i] = VGA_CHAR(vga_color_bg, vga_color_fg, 0x00);
+    for (unsigned int i = 0; i < VGA_WIDTH * VGA_HEIGHT; i++) {
+        vga_buf[i] = VGA_CHAR(vga_color_bg, vga_color_fg, ' ');
     }
 
     vga_set_xy(0, 0);
+}
+
+
+/**
+ * Clears the screen and sets a new background color
+ */
+void vga_clear_bg(int bg) {
+    vga_set_bg(bg);
+    vga_clear();
+}
+
+/**
+ * Clears the screen and sets a new foreground color
+ */
+void vga_clear_fg(int fg) {
+    vga_set_fg(fg);
+    vga_clear();
 }
 
 /**
@@ -88,8 +118,6 @@ void vga_clear(void) {
  *
  * @param x - x position (0 to VGA_WIDTH-1)
  * @param y - y position (0 to VGA_HEIGHT-1)
- * @notes If the input parameters exceed the valid range, the position
- *        will be set to the range boundary (min or max)
  */
 void vga_set_xy(int x, int y) {
     if (x < 0) {
@@ -103,7 +131,7 @@ void vga_set_xy(int x, int y) {
     if (y < 0) {
         vga_pos_y = 0;
     } else if (y >= VGA_HEIGHT) {
-        vga_pos_y = VGA_HEIGHT- 1;
+        vga_pos_y = VGA_HEIGHT - 1;
     } else {
         vga_pos_y = y;
     }
@@ -112,8 +140,14 @@ void vga_set_xy(int x, int y) {
 }
 
 /**
+ * Convenience wrapper for assignment spec
+ */
+void vga_set_rowcol(int row, int col) {
+    vga_set_xy(col, row); // our xy uses x=col,y=row
+}
+
+/**
  * Gets the current X (column) position
- * @return integer value of the column (between 0 and VGA_WIDTH-1)
  */
 int vga_get_x(void) {
     return vga_pos_x;
@@ -121,19 +155,27 @@ int vga_get_x(void) {
 
 /**
  * Gets the current Y (row) position
- * @return integer value of the row (between 0 and VGA_HEIGHT-1)
  */
 int vga_get_y(void) {
     return vga_pos_y;
 }
 
 /**
- * Sets the background color.
- *
- * Does not modify any existing background colors, only sets it for
- * new operations.
- *
- * @param bg - background color
+ * Get row (assignment spec)
+ */
+int vga_get_row(void) {
+    return vga_pos_y;
+}
+
+/**
+ * Get col (assignment spec)
+ */
+int vga_get_col(void) {
+    return vga_pos_x;
+}
+
+/**
+ * Sets the background color for future writes
  */
 void vga_set_bg(int bg) {
     if (bg >= 0 && bg <= 0xF) {
@@ -146,12 +188,7 @@ int vga_get_bg(void) {
 }
 
 /**
- * Sets the foreground/text color.
- *
- * Does not modify any existing foreground colors, only sets it for
- * new operations.
- *
- * @param color - background color
+ * Sets the foreground/text color for future writes
  */
 void vga_set_fg(int fg) {
     if (fg >= 0 && fg <= 0xF) {
@@ -164,13 +201,7 @@ int vga_get_fg(void) {
 }
 
 /**
- * Prints the character on the screen.
- *
- * Does not change the x/y position, simply sets the character
- * at the current x/y position using existing background and foreground
- * colors.
- *
- * @param c - Character to print
+ * Prints the character on the screen at current x/y without moving
  */
 void vga_setc(char c) {
     unsigned short *vga_buf = VGA_BASE;
@@ -178,35 +209,21 @@ void vga_setc(char c) {
 }
 
 /**
- * Prints a character on the screen.
- *
- * When a character is printed, will do the following:
- *  - Update the x and y positions
- *  - If needed, will wrap from the end of the current line to the
- *    start of the next line
- *  - If the last line is reached, will ensure that all text is
- *    scrolled up
- *  - Special characters are handled as such:
- *    - tab character (\t) prints 'tab_stop' spaces
- *    - backspace (\b) character moves the character back one position,
- *      prints a space, and then moves back one position again
- *
- * @param c - character to print
+ * Prints a character on the screen with cursor movement, scrolling, specials
  */
 void vga_putc(char c) {
     unsigned short *vga_buf = VGA_BASE;
 
-    // Handle scecial characters
     switch (c) {
         case '\b':
             if (vga_pos_x != 0) {
                 vga_pos_x--;
             } else if (vga_pos_y != 0) {
                 vga_pos_y--;
-                vga_pos_x = VGA_WIDTH-1;
+                vga_pos_x = VGA_WIDTH - 1;
             }
-
-            vga_buf[vga_pos_x + vga_pos_y * VGA_WIDTH] = VGA_CHAR(vga_color_bg, vga_color_fg, 0x00);
+            vga_buf[vga_pos_x + vga_pos_y * VGA_WIDTH] =
+                VGA_CHAR(vga_color_bg, vga_color_fg, 0x00);
             break;
 
         case '\t':
@@ -223,49 +240,42 @@ void vga_putc(char c) {
             break;
 
         default:
-            vga_buf[vga_pos_x + vga_pos_y * VGA_WIDTH] = VGA_CHAR(vga_color_bg, vga_color_fg, c);
+            vga_buf[vga_pos_x + vga_pos_y * VGA_WIDTH] =
+                VGA_CHAR(vga_color_bg, vga_color_fg, c);
             vga_pos_x++;
             break;
     }
 
-    // Handle end of lines
     if (vga_pos_x >= VGA_WIDTH) {
         vga_pos_x = 0;
         vga_pos_y++;
     }
 
     if (vga_scroll) {
-        // Handle end of rows
         if (vga_pos_y >= VGA_HEIGHT) {
-            // Scroll the screen up (copy each row to the previous)
             for (unsigned int i = 0; i < VGA_WIDTH * (VGA_HEIGHT - 1); i++) {
                 vga_buf[i] = vga_buf[VGA_WIDTH + i];
             }
 
-            // Clear the last line
             for (unsigned int i = 0; i < VGA_WIDTH; i++) {
-                vga_buf[i + (VGA_WIDTH * (VGA_HEIGHT-1))] = VGA_CHAR(vga_color_bg, vga_color_fg, ' ');
+                vga_buf[i + (VGA_WIDTH * (VGA_HEIGHT - 1))] =
+                    VGA_CHAR(vga_color_bg, vga_color_fg, ' ');
             }
 
             vga_pos_y = VGA_HEIGHT - 1;
         }
-
     }
 
     vga_cursor_update();
 }
 
 /**
- * Prints a string on the screen.
- *
- * @param s - string to print
+ * Prints a string on the screen at current position
  */
 void vga_puts(char *s) {
-    /* Handle a null pointer */
     if (s == NULL) {
         return;
     }
-
     while (*s != '\0') {
         vga_putc(*s);
         s++;
@@ -273,17 +283,7 @@ void vga_puts(char *s) {
 }
 
 /**
- * Prints a character on the screen at the specified x/y position and
- * with the specified background/foreground colors
- *
- * Does not change the "current" x/y position
- * Does not change the "current" background/foreground colors
- *
- * @param x - x position (0 to VGA_WIDTH-1)
- * @param y - y position (0 to VGA_HEIGHT-1)
- * @param bg - background color
- * @param fg - foreground color
- * @param c - character to print
+ * Print a char at specific x,y,bg,fg (does not change current state)
  */
 void vga_putc_at(int x, int y, int bg, int fg, char c) {
     int cur_x = vga_pos_x;
@@ -292,21 +292,11 @@ void vga_putc_at(int x, int y, int bg, int fg, char c) {
     int cur_fg = vga_color_fg;
     int cur_cursor = vga_cursor;
 
-    if (x < 0) {
-        x = 0;
-    } else if (x >= VGA_WIDTH) {
-        x = VGA_WIDTH - 1;
-    } else {
-        x = x;
-    }
+    if (x < 0) x = 0;
+    else if (x >= VGA_WIDTH) x = VGA_WIDTH - 1;
 
-    if (y < 0) {
-        y = 0;
-    } else if (y >= VGA_HEIGHT) {
-        y = VGA_HEIGHT - 1;
-    } else {
-        y = y;
-    }
+    if (y < 0) y = 0;
+    else if (y >= VGA_HEIGHT) y = VGA_HEIGHT - 1;
 
     vga_pos_x = x;
     vga_pos_y = y;
@@ -324,39 +314,20 @@ void vga_putc_at(int x, int y, int bg, int fg, char c) {
 }
 
 /**
- * Prints a string on the screen at the specified x/y position and
- * with the specified background/foreground colors
- *
- * Does not change the "current" x/y position or background/foreground colors
- *
- * @param x - x position (0 to VGA_WIDTH-1)
- * @param y - y position (0 to VGA_HEIGHT-1)
- * @param bg - background color
- * @param fg - foreground color
- * @param c - character to print
+ * Print string at x,y,bg,fg (does not change current state)
  */
 void vga_puts_at(int x, int y, int bg, int fg, char *s) {
     int cur_x = vga_pos_x;
     int cur_y = vga_pos_y;
     int cur_bg = vga_color_bg;
     int cur_fg = vga_color_fg;
-    int cur_cursor = 0;
+    int cur_cursor = vga_cursor;
 
-    if (x < 0) {
-        x = 0;
-    } else if (x >= VGA_WIDTH) {
-        x = VGA_WIDTH - 1;
-    } else {
-        x = x;
-    }
+    if (x < 0) x = 0;
+    else if (x >= VGA_WIDTH) x = VGA_WIDTH - 1;
 
-    if (y < 0) {
-        y = 0;
-    } else if (y >= VGA_HEIGHT) {
-        y = VGA_HEIGHT- 1;
-    } else {
-        y = y;
-    }
+    if (y < 0) y = 0;
+    else if (y >= VGA_HEIGHT) y = VGA_HEIGHT - 1;
 
     vga_pos_x = x;
     vga_pos_y = y;
@@ -381,21 +352,8 @@ void vga_puts_at(int x, int y, int bg, int fg, char *s) {
  */
 void vga_cursor_enable(void) {
     vga_cursor = 1;
-
-    // The cursor will be drawn between the scanlines defined
-    // in the "Cursor Start Register" (0x0A) and the
-    // "Cursor End Register" (0x0B)
-
-    // To ensure that we do not change bits we are not intending,
-    // read the current register state and mask off the bits we
-    // want to save
-
-    // Set the cursor starting scanline
     outportb(VGA_PORT_ADDR, 0x0A);
     outportb(VGA_PORT_DATA, (inportb(VGA_PORT_DATA) & 0xC0) | 0xE);
-
-    // Set the cursor ending scanline
-    // Ensure that bit 5 is not set so the cursor will be enabled
     outportb(VGA_PORT_ADDR, 0x0B);
     outportb(VGA_PORT_DATA, (inportb(VGA_PORT_DATA) & 0xE0) | 0xF);
 }
@@ -405,9 +363,14 @@ void vga_cursor_enable(void) {
  */
 void vga_cursor_disable(void) {
     vga_cursor = 0;
-
-    // The cursor can be disabled by setting bit 5 in the "Cursor Start Register" (0xA)
     outportb(VGA_PORT_ADDR, 0x0A);
     outportb(VGA_PORT_DATA, 0x20);
+}
+
+/**
+ * Returns whether cursor is enabled
+ */
+int vga_cursor_enabled(void) {
+    return vga_cursor;
 }
 

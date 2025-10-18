@@ -5,90 +5,112 @@
  * Simple ring buffer implementation
  */
 
-#include <spede/stdbool.h>      // for bool type
-#include <spede/stddef.h>       // for size_t
+#include <spede/stdbool.h>
+#include <spede/stddef.h>
+#include <spede/string.h>
 #include "ringbuf.h"
 
 /**
  * Initializes an empty ring buffer
- * Sets the empty data to 0
- *
- * @param  buf - pointer to the ring buffer data structure
- * @return -1 on error; 0 on success
+ * Sets all data bytes to 0
  */
 int ringbuf_init(ringbuf_t *buf) {
+    if (!buf) return -1;
+
+    memset(buf->data, 0, sizeof(buf->data));
+    buf->head = 0;
+    buf->tail = 0;
+    buf->size = 0;
+
     return 0;
 }
 
 /**
- * Writes a byte to the buffer
- * @param  buf   - pointer to the ring buffer structure
- * @param  byte  - the byte to write
- * @return -1 on error; 0 on success
+ * Writes a single byte into the ring buffer
  */
 int ringbuf_write(ringbuf_t *buf, char byte) {
+    if (!buf) return -1;
+    if (ringbuf_is_full(buf)) return -1;
+
+    buf->data[buf->head] = byte;
+    buf->head = (buf->head + 1) % RINGBUF_SIZE;
+    buf->size++;
+
     return 0;
 }
 
 /**
- * Reads a byte from the buffer
- * @param  buf - pointer to the ring buffer structure
- * @param  byte - pointer to the byte to be stored
- * @return -1 on error; 0 on success
+ * Reads a single byte from the ring buffer
  */
 int ringbuf_read(ringbuf_t *buf, char *byte) {
+    if (!buf || !byte) return -1;
+    if (ringbuf_is_empty(buf)) return -1;
+
+    *byte = buf->data[buf->tail];
+    buf->data[buf->tail] = 0;           // optional: clear slot
+    buf->tail = (buf->tail + 1) % RINGBUF_SIZE;
+    buf->size--;
+
     return 0;
 }
 
 /**
- * Copies multiple bytes to the buffer from the specified memory
- * @param buf - pointer to the ring buffer structure
- * @param mem - pointer to the memory location to copy from
- * @param size - number of bytes to copy
- * @return -1 on error, 0 on success
- * @note Should return an error if the number of bytes
- *       cannot be copied - i.e. the buffer would overflow
+ * Writes multiple bytes from memory into the buffer
  */
 int ringbuf_write_mem(ringbuf_t *buf, char *mem, size_t size) {
+    if (!buf || !mem) return -1;
+    if (buf->size + size > RINGBUF_SIZE) return -1;  // would overflow
+
+    for (size_t i = 0; i < size; i++) {
+        ringbuf_write(buf, mem[i]);
+    }
+
     return 0;
 }
 
 /**
- * Copies multiple bytes from the buffer to the specified memory
- * @param buf - pointer to the ring buffer structure
- * @param mem - pointer to the memory location to copy to
- * @param size - number of bytes to copy
- * @return -1 on error, positive value to indicate number of bytes
- *         copied
+ * Reads multiple bytes from the buffer into memory
  */
 int ringbuf_read_mem(ringbuf_t *buf, char *mem, size_t size) {
-    return 0;
+    if (!buf || !mem) return -1;
+    if (ringbuf_is_empty(buf)) return 0;
+
+    size_t count = 0;
+    for (; count < size; count++) {
+        if (ringbuf_read(buf, &mem[count]) != 0)
+            break;
+    }
+
+    return (int)count;  // number of bytes actually read
 }
 
 /**
  * Flushes (empties) the buffer
- * @param buf - pointer to the ring buffer structure
- * @return -1 on error, 0 on success
  */
 int ringbuf_flush(ringbuf_t *buf) {
+    if (!buf) return -1;
+
+    memset(buf->data, 0, sizeof(buf->data));
+    buf->head = 0;
+    buf->tail = 0;
+    buf->size = 0;
+
     return 0;
 }
 
 /**
- * Indicates if the buffer is empty
- * @param buf - pointer to the ring buffer structure
- * @return true if empty, false if not empty
+ * Returns true if buffer is empty
  */
 bool ringbuf_is_empty(ringbuf_t *buf) {
-    return false;
+    if (!buf) return true;
+    return (buf->size == 0);
 }
 
 /**
- * Indicates if the buffer if full
- * @param buf - pointer to the ring buffer structure
- * @return true if full, false if not full
+ * Returns true if buffer is full
  */
 bool ringbuf_is_full(ringbuf_t *buf) {
-    return false;
+    if (!buf) return false;
+    return (buf->size >= RINGBUF_SIZE);
 }
 

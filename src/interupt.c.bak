@@ -1,0 +1,182 @@
+/**
+ * CPE/CSC 159 - Operating System Pragmatics
+ * California State University, Sacramento
+ *
+ * Interrupt handling functions
+ */
+#include <spede/machine/io.h>
+#include <spede/machine/proc_reg.h>
+#include <spede/machine/seg.h>
+#include <spede/string.h>
+
+#include "kernel.h"
+#include "interrupts.h"
+
+// Maximum number of ISR handlers
+#define IRQ_MAX      0xf0
+
+// PIC Definitions
+#define PIC1_BASE   0x20            // base address for PIC primary controller
+#define PIC2_BASE   0xa0            // base address for PIC secondary controller
+#define PIC1_CMD    PIC1_BASE       // address for issuing commands to PIC1
+#define PIC1_DATA   (PIC1_BASE+1)   // address for setting data for PIC1
+#define PIC2_CMD    PIC2_BASE       // address for issuing commands to PIC2
+#define PIC2_DATA   (PIC2_BASE+1)   // address for setting data for PIC2
+
+#define PIC_EOI     0x20            // PIC End-of-Interrupt command
+
+// Interrupt descriptor table
+struct i386_gate *idt = NULL;
+
+// Table of registered IRQ handlers
+void (*irq_handlers[IRQ_MAX])();
+
+/* -------------------------------------------------------------------------- */
+/*  Enable / Disable global CPU interrupts                                    */
+/* -------------------------------------------------------------------------- */
+
+void interrupts_enable(void) {
+    kernel_log_trace("interrupts: enabling");
+    asm("sti");
+}
+
+void interrupts_disable(void) {
+    kernel_log_trace("interrupts: disabling");
+    asm("cli");
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Central IRQ dispatcher                                                    */
+/* -------------------------------------------------------------------------- */
+
+void interrupts_irq_handler(int irq) {
+    if (irq < 0 || irq >= IRQ_MAX) {
+        kernel_panic("interrupts: Invalid IRQ %d (0x%02x)", irq, irq);
+        return;
+    }
+
+    if (irq_handlers[irq] == NULL) {
+        kernel_panic("interrupts: No handler registered for IRQ %d (0x%02x)", irq, irq);
+        return;
+    }
+
+    irq_handlers[irq]();
+
+    /* Dismiss PIC-based interrupts (0x20–0x2F) */
+    if (irq >= 0x20 && irq <= 0x2F) {
+        pic_irq_dismiss(irq - 0x20);
+    }
+}
+
+/* -------------------------------------------------------------------------- */
+/*  IRQ registration                                                          */
+/* -------------------------------------------------------------------------- */
+
+void interrupts_irq_register(int irq, void (*entry)(), void (*handler)()) {
+    if (irq < 0 || irq >= IRQ_MAX) {
+        kernel_panic("interrupts: Invalid IRQ %d (0x%02x)", irq, irq);
+        return;
+    }
+    if (!entry)   kernel_panic("interrupts: NULL IDT entry for IRQ %d", irq);
+    if (!handler) kernel_panic("interrupts: NULL handler for IRQ %d", irq);
+
+    /* Add ISR to IDT */
+    fill_gate(&idt[irq], (int)entry, get_cs(), ACC_INTR_GATE, 0);
+    kernel_log_debug("interrupts: IRQ %d (0x%02x) IDT entry added", irq, irq);
+
+    /* Store handler */
+    irq_handlers[irq] = handler;
+    kernel_log_debug("interrupts: IRQ %d (0x%02x) handler added", irq, irq);
+
+    /* Enable PIC line if mapped to hardware (0x20–0x2F) */
+    if (irq >= 0x20 && irq <= 0x2F)
+        pic_irq_enable(irq - 0x20);
+
+    kernel_log_info("interrupts: IRQ %d (0x%02x) registered", irq, irq);
+}
+
+/* -------------------------------------------------------------------------- */
+/*  PIC (8259A) helpers                                                       */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Enable a specific IRQ line on the PIC
+ */
+void pic_irq_enable(int irq) {
+    uint16_t port;
+    uint8_t mask;
+
+    if (irq < 8)
+        port = PIC1_DATA;
+    else {
+        irq -= 8;
+        port = PIC2_DATA;
+    }
+
+    mask = inportb(port);
+    mask &= ~(1 << irq);        // clear bit → enable line
+    outportb(port, mask);
+
+    kernel_log_trace("PIC: Enabled IRQ %d", irq);
+}
+
+/**
+ * Disable a specific IRQ line on the PIC
+ */
+void pic_irq_disable(int irq) {
+    uint16_t port;
+    uint8_t mask;
+
+    if (irq < 8)
+        port = PIC1_DATA;
+    else {
+        irq -= 8;
+        port = PIC2_DATA;
+    }
+
+    mask = inportb(port);
+    mask |= (1 << irq);         // set bit → disable line
+    outportb(port, mask);
+
+    kernel_log_trace("PIC: Disabled IRQ %d", irq);
+}
+
+/**
+ * Check if an IRQ is enabled (returns 1 if enabled, 0 if disabled)
+ */
+int pic_irq_enabled(int irq) {
+    uint16_t port;
+    uint8_t mask;
+
+    if (irq < 8)
+        port = PIC1_DATA;
+    else {
+        irq -= 8;
+        port = PIC2_DATA;
+    }
+
+    mask = inportb(port);
+    return ((mask & (1 << irq)) == 0);
+}
+
+/**
+ * Send End-Of-Interrupt (EOI) to the proper PIC(s)
+ */
+void pic_irq_dismiss(int irq) {
+    if (irq >= 8)
+        outportb(PIC2_CMD, PIC_EOI);  // secondary first
+    outportb(PIC1_CMD, PIC_EOI);      // always primary
+    kernel_log_trace("PIC: Dismissed IRQ %d", irq);
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Initialization                                                            */
+/* -------------------------------------------------------------------------- */
+
+void interrupts_init(void) {
+    kernel_log_info("Initializing Interrupts");
+    idt = get_idt_base();                       // fetch IDT base pointer
+    memset(irq_handlers, 0, sizeof(irq_handlers));
+    kernel_log_debug("interrupts: IDT base @ %p", idt);
+}
+

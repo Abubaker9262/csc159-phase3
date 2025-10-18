@@ -11,38 +11,26 @@
 #include "queue.h"
 #include "timer.h"
 
-/**
- * Data structures
- */
-// Timer data structure
+/* -------------------------------------------------------------------------- */
+/*  Data Structures                                                           */
+/* -------------------------------------------------------------------------- */
 typedef struct timer_t {
-    void (*callback)(); // Function to call when the interval occurs
-    int interval;       // Interval in which the timer will be called
-    int repeat;         // Indicate how many intervals to repeat (-1 should repeat forever)
+    void (*callback)();  // Function to call when interval occurs
+    int interval;        // Interval in ticks
+    int repeat;          // -1 repeats forever
+    int counter;         // Counts elapsed ticks
 } timer_t;
 
-/**
- * Variables
- */
+/* -------------------------------------------------------------------------- */
+/*  Globals                                                                   */
+/* -------------------------------------------------------------------------- */
+static volatile int timer_ticks = 0;
+static timer_t timers[TIMERS_MAX];
+static queue_t timer_allocator;
 
-// Number of timer ticks that have occured
-int timer_ticks;
-
-// Timers table; each item in the array is a timer_t struct
-timer_t timers[TIMERS_MAX];
-
-// Timer allocator; used to allocate indexes into the timers table
-queue_t timer_allocator;
-
-
-/**
- * Registers a new callback to be called at the specified interval
- * @param func_ptr - function pointer to be called
- * @param interval - number of ticks before the callback is performed
- * @param repeat   - Indicate how many intervals to repeat (-1 should repeat forever)
- *
- * @return the allocated timer id or -1 for errors
- */
+/* -------------------------------------------------------------------------- */
+/*  Timer Callback Registration                                               */
+/* -------------------------------------------------------------------------- */
 int timer_callback_register(void (*func_ptr)(), int interval, int repeat) {
     int timer_id = -1;
 
@@ -51,89 +39,87 @@ int timer_callback_register(void (*func_ptr)(), int interval, int repeat) {
         return -1;
     }
 
-    // Obtain a timer id
     if (queue_out(&timer_allocator, &timer_id) != 0) {
         kernel_log_error("timer: unable to allocate a timer");
         return -1;
     }
 
-    // Set the callback function for the timer
-    // Set the interval value for the timer
-    // Set the repeat value for the timer
+    timers[timer_id].callback = func_ptr;
+    timers[timer_id].interval = interval;
+    timers[timer_id].repeat = repeat;
+    timers[timer_id].counter = 0;
 
+    kernel_log_info("timer: registered callback (id=%d, interval=%d, repeat=%d)",
+                    timer_id, interval, repeat);
     return timer_id;
 }
 
-/**
- * Unregisters the specified callback
- * @param id
- *
- * @return 0 on success, -1 on error
- */
+/* -------------------------------------------------------------------------- */
 int timer_callback_unregister(int id) {
-    timer_t *timer;
-
     if (id < 0 || id >= TIMERS_MAX) {
         kernel_log_error("timer: callback id out of range: %d", id);
         return -1;
     }
 
-    timer = &timers[id];
-    memset(timer, 0, sizeof(timer_t));
+    memset(&timers[id], 0, sizeof(timer_t));
 
     if (queue_in(&timer_allocator, id) != 0) {
         kernel_log_error("timer: unable to queue timer entry back to allocator");
         return -1;
     }
 
+    kernel_log_info("timer: unregistered callback (id=%d)", id);
     return 0;
 }
 
-/**
- * Returns the number of ticks that have occured since startup
- *
- * @return timer_ticks
- */
-int timer_get_ticks() {
+/* -------------------------------------------------------------------------- */
+int timer_get_ticks(void) {
     return timer_ticks;
 }
 
-/**
- * Timer IRQ Handler
- *
- * Should perform the following:
- *   - Increment the timer ticks every time the timer occurs
- *   - Handle each registered timer
- *     - If the interval is hit, run the callback function
- *     - Handle timer repeats
- */
+/* -------------------------------------------------------------------------- */
+/*  IRQ Handler                                                               */
+/* -------------------------------------------------------------------------- */
 void timer_irq_handler(void) {
-    // Increment the timer_ticks value
     timer_ticks++;
 
-    // Iterate through the timers table
-        // If we have a valid callback, check if it needs to be called
-            // If the timer interval is hit, run the callback function
+    for (int i = 0; i < TIMERS_MAX; i++) {
+        timer_t *t = &timers[i];
 
-            // If the timer repeat is greater than 0, decrement
-            // If the timer repeat is equal to 0, unregister the timer
-            // If the timer repeat is less than 0, do nothing
+        if (!t->callback)
+            continue;
+
+        t->counter++;
+
+        if (t->counter >= t->interval) {
+            t->callback();
+            t->counter = 0;
+
+            if (t->repeat > 0) {
+                t->repeat--;
+                if (t->repeat == 0)
+                    timer_callback_unregister(i);
+            }
+        }
+    }
 }
 
-/**
- * Initializes timer related data structures and variables
- */
+/* -------------------------------------------------------------------------- */
+/*  Initialization                                                            */
+/* -------------------------------------------------------------------------- */
 void timer_init(void) {
     kernel_log_info("Initializing timer");
 
-    // Set the starting tick value
+    timer_ticks = 0;
+    memset(timers, 0, sizeof(timers));
+    queue_init(&timer_allocator);
 
-    // Initialize the timers data structures
+    for (int i = 0; i < TIMERS_MAX; i++)
+        queue_in(&timer_allocator, i);
 
-    // Initialize the timer callback allocator queue
+    // Register IRQ0 (Timer) → interrupt 0x20
+    interrupts_irq_register(IRQ_TIMER, isr_entry_timer, timer_irq_handler);
 
-    // Populate items into the allocator queue
-
-    // Register the Timer IRQ with the isr_entry_timer and timer_irq_handler
+    kernel_log_info("Timer initialized and IRQ registered");
 }
 

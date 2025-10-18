@@ -2,80 +2,78 @@
  * CPE/CSC 159 - Operating System Pragmatics
  * California State University, Sacramento
  *
- * TTY Definitions
+ * TTY Definitions (with scrollback support)
  */
-#ifndef TTY_H
-#define TTY_H
 
+#ifndef _TTY_H_
+#define _TTY_H_
+
+#include "ringbuf.h"
+
+
+/* -------------------------------------------------------------------------- */
+/*  Configuration                                                             */
+/* -------------------------------------------------------------------------- */
+
+// Maximum number of virtual TTYs
 #ifndef TTY_MAX
-#define TTY_MAX         10  // Maximum number of TTYs to support
+#define TTY_MAX 10
 #endif
 
+// Number of scrollback lines (extra credit)
 #ifndef TTY_SCROLLBACK
-#define TTY_SCROLLBACK  0   // Number of lines in the scrollback buffer
+#define TTY_SCROLLBACK 24
 #endif
 
-#define TTY_WIDTH       80  // Width of the TTY
-#define TTY_HEIGHT      25  // Height of the TTY
+// Match VGA display dimension (used for TTY)
+#define VGA_WIDTH  80
+#define VGA_HEIGHT 25
+#define TTY_WIDTH  VGA_WIDTH
+#define TTY_HEIGHT VGA_HEIGHT
+#define TTY_BUF_SIZE (TTY_WIDTH * TTY_HEIGHT)
 
-#define TTY_BUF_SIZE (TTY_WIDTH * (TTY_HEIGHT + TTY_SCROLLBACK))
+/* -------------------------------------------------------------------------- */
+/*  Data Structure                                                            */
+/* -------------------------------------------------------------------------- */
 
-
-// TTY data structure
-// Describes the virtual TTY
 typedef struct tty_t {
-    int id;                     // Numerical tty identifier
-    char buf[TTY_BUF_SIZE];     // Screen buffer + scrollback
+    int id;                             // TTY number
+    char buf[TTY_BUF_SIZE];             // Visible screen buffer
+    ringbuf_t scrollback;               // Scrollback buffer (extra credit)
 
-    int refresh;                // TTY needs to refresh
+    int refresh;                        // Needs redraw?
+    int color_bg;                       // Background color
+    int color_fg;                       // Foreground color
 
-    /* Additional options where supported */
-    int color_bg;               // Background Color
-    int color_fg;               // Foreground Color
-
-    int pos_x;                  // current x position in the screen
-    int pos_y;                  // current y position in the screen
-
-    int pos_scroll;             // Current scrollback position in the buffer
+    int pos_x;                          // Cursor X
+    int pos_y;                          // Cursor Y
+    int pos_scroll;                     // Scrollback offset
 } tty_t;
 
-/**
- * Initializes all TTY data structures and memory
- * Selects TTY 0 to be the default
- */
+/* -------------------------------------------------------------------------- */
+/*  Function Prototypes                                                       */
+/* -------------------------------------------------------------------------- */
+
+// Initializes all TTYs and registers periodic refresh
 void tty_init(void);
 
-/**
- * Sets the active TTY to the selected TTY number
- * @param tty - TTY number
- */
-void tty_select(int tty);
+// Select the active TTY
+void tty_select(int n);
 
-/**
- * Updates the TTY with the given character
- */
+// Input character from keyboard or program
+void tty_input(char c);
+
+// Update buffer with one character
 void tty_update(char c);
 
-/**
- * Scrolls the TTY up one line into the scrollback buffer
- * If the buffer is at the top, it will not scroll up further
- */
+// Refresh the VGA display from the TTY buffer
+void tty_refresh(void);
+
+// Scrollback controls (Extra Credit)
 void tty_scroll_up(void);
-
-/**
- * Scrolls the TTY down one line into the scrollback buffer
- * If the buffer is at the end, it will not scroll down further
- */
 void tty_scroll_down(void);
-
-/**
- * Scrolls to the top of the buffer
- */
 void tty_scroll_top(void);
-
-/**
- * Scrolls to the bottom of the buffer
- */
 void tty_scroll_bottom(void);
 
-#endif
+#endif /* _TTY_H_ */
+

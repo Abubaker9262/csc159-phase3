@@ -20,7 +20,7 @@ int queue_init(queue_t *queue) {
     }
 
     for (int i = 0; i < QUEUE_SIZE; i++) {
-        queue->items[i] = 0;
+        queue->items[i] = -1;   // mark as empty
     }
 
     queue->head = 0;
@@ -46,26 +46,22 @@ int queue_in(queue_t *queue, int item) {
         return -1;
     }
 
-    // Add the item to the tail of the queue
+    // Add the item at the tail position
     queue->items[queue->tail] = item;
 
-    // Move the tail forward
-    queue->tail++;
+    // Move tail forward and wrap if needed
+    queue->tail = (queue->tail + 1) % QUEUE_SIZE;
 
-    // If we are at the end of the array, move the tail to the beginning
-    if (queue->tail == QUEUE_SIZE) {
-        queue->tail = 0;
-    }
-
-    // Increment size (since we just added an item to the queue)
+    // Increment size
     queue->size++;
 
     return 0;
 }
 
 /**
- * Pulls an item from the specified queue
+ * Removes an item from the front of the queue
  * @param  queue - pointer to the queue
+ * @param  item  - pointer to store the removed item
  * @return -1 on error; 0 on success
  */
 int queue_out(queue_t *queue, int *item) {
@@ -73,26 +69,21 @@ int queue_out(queue_t *queue, int *item) {
         return -1;
     }
 
-    // return -1 if queue is empty
+    // Return -1 if the queue is empty
     if (queue->size == 0) {
         return -1;
     }
 
-    // Get the item from the head of the queue
+    // Retrieve the item from the head
     *item = queue->items[queue->head];
 
-    // Reset the empty item
-    queue->items[queue->head] = 0;
+    // Mark the slot as empty
+    queue->items[queue->head] = -1;
 
-    // Move the head forward
-    queue->head++;
+    // Move head forward and wrap if needed
+    queue->head = (queue->head + 1) % QUEUE_SIZE;
 
-    // If we are at the end of the array, move the head to the beginning
-    if (queue->head == QUEUE_SIZE) {
-        queue->head = 0;
-    }
-
-    // Decrement size (since we just removed an item from the queue)
+    // Decrement size
     queue->size--;
 
     return 0;

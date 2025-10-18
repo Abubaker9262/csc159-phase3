@@ -29,8 +29,6 @@
 struct i386_gate *idt = NULL;
 
 // Interrupt handler table
-// Contains an array of function pointers associated with
-// the various interrupts to be handled
 void (*irq_handlers[IRQ_MAX])();
 
 /**
@@ -51,7 +49,7 @@ void interrupts_disable(void) {
 
 /**
  * Handles the specified interrupt by dispatching to the registered function
- * @param interrupt - interrupt number
+ * @param irq - interrupt number
  */
 void interrupts_irq_handler(int irq) {
     if (irq < 0 || irq >= IRQ_MAX) {
@@ -76,9 +74,9 @@ void interrupts_irq_handler(int irq) {
  * Registers the appropriate IDT entry and handler function for the
  * specified interrupt.
  *
- * @param interrupt - interrupt number
+ * @param irq - interrupt number
  * @param entry - the function to run when the interrupt occurs
- * @param handler - the function to be called to process the the interrupt
+ * @param handler - the function to be called to process the interrupt
  */
 void interrupts_irq_register(int irq, void (*entry)(), void (*handler)()) {
     if (irq < 0 || irq >= IRQ_MAX) {
@@ -100,29 +98,42 @@ void interrupts_irq_register(int irq, void (*entry)(), void (*handler)()) {
     fill_gate(&idt[irq], (int)entry, get_cs(), ACC_INTR_GATE, 0);
     kernel_log_debug("interrupts: IRQ %d (0x%02x) IDT entry added", irq, irq);
 
-    /* Add the ISR handler to the table */
+    // Add the ISR handler to the table
     irq_handlers[irq] = handler;
     kernel_log_debug("interrupts: IRQ %d (0x%02x) handler added", irq, irq);
 
-    /* If the interrupt originates from the PIC, enable IRQs */
+    // If the interrupt originates from the PIC, enable IRQs
     if (irq >= 0x20 && irq <= 0x2F) {
-        pic_irq_enable(irq);
+        pic_irq_enable(irq - 0x20);
     }
 
-    kernel_log_info("interrupts: IRQ %d (0x%02x) registered)", irq, irq);
+    kernel_log_info("interrupts: IRQ %d (0x%02x) registered", irq, irq);
 }
 
 /**
  * Enables the specified IRQ on the PIC
  *
  * @param irq - IRQ that should be enabled
- * @note IRQs > 0xf will be remapped
  */
 void pic_irq_enable(int irq) {
-    // Determine the PIC to be used for the given IRQ number
-    // Read the current mask
-    // Clear the associated bit in the mask to enable the IRQ
-    // Write the mask out to the PIC
+    unsigned char mask;
+    unsigned short port;
+
+    if (irq < 8) {
+        port = PIC1_DATA;     // Primary PIC
+    } else {
+        port = PIC2_DATA;     // Secondary PIC
+        irq -= 8;
+    }
+
+    // Read current mask
+    mask = inportb(port);
+    // Clear bit to enable IRQ
+    mask &= ~(1 << irq);
+    // Write mask back
+    outportb(port, mask);
+
+    kernel_log_debug("PIC: Enabled IRQ %d", irq);
 }
 
 /**
@@ -131,35 +142,67 @@ void pic_irq_enable(int irq) {
  * @param irq - IRQ that should be disabled
  */
 void pic_irq_disable(int irq) {
-    // Determine the PIC to be used for the given IRQ number
-    // Read the current mask
-    // Set the associated bit in the mask to disable the IRQ
-    // Write the mask back to the PIC
+    unsigned char mask;
+    unsigned short port;
+
+    if (irq < 8) {
+        port = PIC1_DATA;
+    } else {
+        port = PIC2_DATA;
+        irq -= 8;
+    }
+
+    // Read mask
+    mask = inportb(port);
+    // Set bit to disable IRQ
+    mask |= (1 << irq);
+    // Write mask back
+    outportb(port, mask);
+
+    kernel_log_debug("PIC: Disabled IRQ %d", irq);
 }
 
 /**
  * Queries if the given IRQ is enabled on the PIC
  *
  * @param irq - IRQ to check
- * @return - 1 if enabled, 0 if disabled
+ * @return 1 if enabled, 0 if disabled
  */
 int pic_irq_enabled(int irq) {
-    // Determine the PIC to be used and adjust the irq number
-    // Read the current mask from the data port
-    // check the associated bit and return if the IRQ is enabled
-    return 0;
+    unsigned char mask;
+    unsigned short port;
+
+    if (irq < 8) {
+        port = PIC1_DATA;
+    } else {
+        port = PIC2_DATA;
+        irq -= 8;
+    }
+
+    // Read current mask
+    mask = inportb(port);
+
+    // Bit cleared = enabled
+    return (mask & (1 << irq)) ? 0 : 1;
 }
 
 /**
  * Dismisses an interrupt by sending the EOI command to the appropriate
- * PIC device(s). If the IRQ is assosciated with the secondary PIC, the
- * EOI command must be issued to both since the PICs are dasiy-chained.
+ * PIC device(s). If the IRQ is associated with the secondary PIC, the
+ * EOI command must be issued to both since the PICs are daisy-chained.
  *
  * @param irq - IRQ to be dismissed
  */
 void pic_irq_dismiss(int irq) {
-    // Send EOI to the secondary PIC, if needed
-    // Send EOI to the primary PIC, if needed
+    // Send EOI to the secondary PIC if needed
+    if (irq >= 8) {
+        outportb(PIC2_CMD, PIC_EOI);
+    }
+
+    // Always send EOI to the primary PIC
+    outportb(PIC1_CMD, PIC_EOI);
+
+    kernel_log_trace("PIC: Dismissed IRQ %d", irq);
 }
 
 /**
@@ -171,6 +214,8 @@ void interrupts_init() {
     // Obtain the IDT base address
     idt = get_idt_base();
 
+    // Clear all registered handlers
     memset(irq_handlers, 0, sizeof(irq_handlers));
-}
 
+    kernel_log_info("Interrupts initialized");
+}

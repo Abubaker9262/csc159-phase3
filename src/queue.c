@@ -88,3 +88,13 @@ int queue_out(queue_t *queue, int *item) {
 
     return 0;
 }
+/**
+ * Checks if a queue is full
+ * @param queue - pointer to the queue
+ * @return 1 if full, 0 otherwise
+ */
+bool queue_is_full(queue_t *queue) {
+    if (!queue) return false;
+    return (queue->size == QUEUE_SIZE);
+}
+

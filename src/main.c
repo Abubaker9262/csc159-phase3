@@ -12,13 +12,14 @@
 #include "tty.h"
 #include "vga.h"
 #include "test.h"
+#include "kproc.h"
+#include "scheduler.h"
 
 int main(void) {
     /* --- Initialization sequence --- */
     kernel_init();          // initialize kernel structures and defaults
 
-    // ✅ Set log level to reduce spam (TRACE is too verbose)
-    // Options: NONE, ERROR, WARN, INFO, DEBUG, TRACE, ALL
+    // ✅ Set log level (adjust as needed)
     kernel_set_log_level(KERNEL_LOG_LEVEL_INFO);
 
     interrupts_init();      // set up interrupt descriptors
@@ -26,36 +27,25 @@ int main(void) {
     tty_init();             // initialize virtual TTY driver
     vga_init();             // initialize VGA hardware driver
     keyboard_init();        // initialize keyboard driver
-    test_init();            // initialize any test routines
+    scheduler_init();       // initialize scheduler system
+    kproc_init();           // initialize kernel process table
+    test_init();            // initialize test routines (optional)
 
-    /* --- Welcome messages --- */
-    vga_printf("Welcome to %s!\n", OS_NAME);
-    vga_puts("Press a key to continue...\n");
-    vga_puts("Test keys:\n");
-    vga_puts(" - Press ESC three times to exit\n");
-    vga_puts(" - CTRL + + to increase log level\n");
-    vga_puts(" - CTRL + - to decrease log level\n");
-    vga_puts(" - Try typing to see VGA output\n");
-
-    /* Wait for user input before continuing */
-    keyboard_getc();
-
-    /* Clear screen before starting kernel loop */
+    /* --- Welcome message --- */
     vga_clear();
+    vga_printf("Welcome to %s!\n", OS_NAME);
+    vga_puts("System initialized. Starting multitasking...\n");
+    vga_puts("Press ESC 3x to exit.\n");
 
-    /* Enable interrupts globally */
+    /* --- Enable interrupts globally --- */
     interrupts_enable();
 
     /* --- Main kernel loop --- */
     while (1) {
- 
- char c = keyboard_getc();  // blocks until key
-        vga_putc(c);               // print it to screen
-       // Idle loop — the system now runs via interrupts
-        // System processes timer + keyboard interrupts in background
+        scheduler_run(); // perform scheduling
+        // CPU will switch to active process via trapframe/context switch
     }
 
-    /* Should never reach this point */
-    return 0;
+    return 0; // should never reach
 }
 

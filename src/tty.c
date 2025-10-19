@@ -2,7 +2,7 @@
  * CPE/CSC 159 - Operating System Pragmatics
  * California State University, Sacramento
  *
- * Virtual TTY Implementation (with scrollback support)
+ * Virtual TTY Implementation (with scrollback support + Phase 3 updates)
  */
 
 #include <spede/string.h>
@@ -20,7 +20,7 @@ struct tty_t tty_table[TTY_MAX];
 struct tty_t *active_tty = NULL;
 
 /**
- * Sets the active TTY to the selected TTY number
+ * Selects the active TTY
  */
 void tty_select(int n) {
     if (n < 0 || n >= TTY_MAX) {
@@ -34,7 +34,7 @@ void tty_select(int n) {
 }
 
 /**
- * Initializes all TTYs and registers periodic refresh
+ * Initializes all TTYs
  */
 void tty_init(void) {
     kernel_log_info("tty: initializing driver");
@@ -51,17 +51,16 @@ void tty_init(void) {
         ringbuf_init(&tty_table[i].scrollback);
     }
 
-    tty_select(0);  // Default TTY 0
-    timer_callback_register(tty_refresh, 10, -1);  // 10 Hz refresh
+    tty_select(0);
+    timer_callback_register(tty_refresh, 10, -1);
     kernel_log_info("tty: initialized");
 }
 
 /**
- * Writes a character to the active TTY buffer
+ * Updates the active TTY with a character
  */
 void tty_update(char c) {
-    if (!active_tty)
-        return;
+    if (!active_tty) return;
 
     int idx = active_tty->pos_y * VGA_WIDTH + active_tty->pos_x;
 
@@ -93,13 +92,9 @@ void tty_update(char c) {
     }
 
     if (active_tty->pos_y >= VGA_HEIGHT) {
-        // Save scrolled-off line
+        // Scroll up and save scrolled-off line
         ringbuf_write_mem(&active_tty->scrollback, &active_tty->buf[0], VGA_WIDTH);
-
-        // Scroll buffer up
-        memmove(active_tty->buf,
-                active_tty->buf + VGA_WIDTH,
-                (VGA_HEIGHT - 1) * VGA_WIDTH);
+        memmove(active_tty->buf, active_tty->buf + VGA_WIDTH, (VGA_HEIGHT - 1) * VGA_WIDTH);
         memset(active_tty->buf + (VGA_HEIGHT - 1) * VGA_WIDTH, ' ', VGA_WIDTH);
         active_tty->pos_y = VGA_HEIGHT - 1;
     }
@@ -115,7 +110,7 @@ void tty_input(char c) {
 }
 
 /**
- * Refreshes VGA display from active TTY buffer or scrollback
+ * Refreshes VGA output from active TTY
  */
 void tty_refresh(void) {
     if (!active_tty) {
@@ -123,35 +118,27 @@ void tty_refresh(void) {
         return;
     }
 
-    if (!active_tty->refresh)
-        return;
+    if (!active_tty->refresh) return;
 
-    // Normal view
     if (active_tty->pos_scroll == 0) {
         for (int y = 0; y < VGA_HEIGHT; y++) {
             for (int x = 0; x < VGA_WIDTH; x++) {
                 char c = active_tty->buf[y * VGA_WIDTH + x];
-                vga_putc_at(x, y,
-                            active_tty->color_bg,
-                            active_tty->color_fg, c);
+                vga_putc_at(x, y, active_tty->color_bg, active_tty->color_fg, c);
             }
         }
-    }
-    // Scrollback view
-    else {
+    } else {
+        char temp_line[VGA_WIDTH];
         int total_lines = TTY_SCROLLBACK;
         int lines = (active_tty->pos_scroll > total_lines)
                     ? total_lines
                     : active_tty->pos_scroll;
 
         int skip = total_lines - lines;
-        char temp_line[VGA_WIDTH];
 
-        // Skip older lines
         for (int i = 0; i < skip; i++)
             ringbuf_read_mem(&active_tty->scrollback, temp_line, VGA_WIDTH);
 
-        // Draw recent lines
         for (int y = 0; y < VGA_HEIGHT; y++) {
             int read = ringbuf_read_mem(&active_tty->scrollback, temp_line, VGA_WIDTH);
             for (int x = 0; x < VGA_WIDTH; x++) {
@@ -164,7 +151,7 @@ void tty_refresh(void) {
     active_tty->refresh = 0;
 }
 
-/* Scrollback Controls (Extra Credit) */
+/* Scrollback Controls (for PageUp/PageDown/Home/End keys) */
 void tty_scroll_up(void) {
     if (active_tty->pos_scroll < TTY_SCROLLBACK) {
         active_tty->pos_scroll++;
@@ -186,6 +173,19 @@ void tty_scroll_top(void) {
 
 void tty_scroll_bottom(void) {
     active_tty->pos_scroll = 0;
+    active_tty->refresh = 1;
+}
+
+/* Color controls (Alt+F / Alt+B) */
+void tty_change_fg_color(void) {
+    if (!active_tty) return;
+    active_tty->color_fg = (active_tty->color_fg + 1) % 16;
+    active_tty->refresh = 1;
+}
+
+void tty_change_bg_color(void) {
+    if (!active_tty) return;
+    active_tty->color_bg = (active_tty->color_bg + 1) % 8;
     active_tty->refresh = 1;
 }
 

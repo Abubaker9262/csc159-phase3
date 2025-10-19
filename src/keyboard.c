@@ -1,16 +1,22 @@
 /**
- * CPE/CSC 159 - Operating System Pragmatics
+ * CPE/CSC 159 – Operating System Pragmatics
  * California State University, Sacramento
  *
- * Keyboard driver
+ * Keyboard driver (Phase 3)
  */
+
 #include <spede/stdio.h>
 #include <spede/machine/io.h>
+#include <spede/machine/proc_reg.h>
 
 #include "kernel.h"
 #include "keyboard.h"
 #include "tty.h"
 #include "interrupts.h"
+#include "scheduler.h"
+#include "kproc.h"
+#include "trapframe.h"
+#include "vga.h"
 
 /* -------------------------------------------------------------------------- */
 /*  Constants                                                                 */
@@ -32,6 +38,11 @@
 #define KEY_SHIFT_R  0x36
 #define KEY_CAPS     0x3A
 #define KEY_NUMLOCK  0x45
+#define KEY_ESCAPE   0x01
+#define KEY_HOME     0x47
+#define KEY_END      0x4F
+#define KEY_PAGE_UP  0x49
+#define KEY_PAGE_DOWN 0x51
 
 #define KEY_PRESSED(c)  (((c) & 0x80) == 0)
 #define KEY_RELEASED(c) (((c) & 0x80) != 0)
@@ -42,39 +53,40 @@
 static unsigned int kbd_status = 0;
 static unsigned int esc_status = 0;
 
-// Primary (lowercase)
+/* Primary (lowercase) */
 static const char keyboard_map_primary[128] = {
     KEY_NULL, KEY_ESCAPE,
     '1','2','3','4','5','6','7','8','9','0','-','=', '\b','\t',
     'q','w','e','r','t','y','u','i','o','p','[',']','\n', KEY_NULL,
     'a','s','d','f','g','h','j','k','l',';','\'','`', KEY_NULL,
     '\\','z','x','c','v','b','n','m',',','.','/', KEY_NULL, KEY_NULL,
-    KEY_NULL,' ', KEY_NULL, KEY_F1, KEY_F2, KEY_F3, KEY_F4, KEY_F5,
-    KEY_F6,KEY_F7,KEY_F8,KEY_F9,KEY_F10,KEY_NULL,KEY_NULL,
-    KEY_HOME,KEY_UP,KEY_PAGE_UP,'-',KEY_LEFT,KEY_NULL,KEY_RIGHT,'+',
-    KEY_END,KEY_DOWN,KEY_PAGE_DOWN,KEY_INSERT,KEY_DELETE
+    KEY_NULL,' ', KEY_NULL, KEY_NULL, KEY_NULL, KEY_NULL, KEY_NULL, KEY_NULL,
+    KEY_NULL,KEY_NULL,KEY_NULL,KEY_NULL,KEY_NULL,KEY_NULL,KEY_NULL,
+    KEY_HOME,KEY_NULL,KEY_PAGE_UP,'-',KEY_NULL,KEY_NULL,KEY_NULL,'+',
+    KEY_END,KEY_NULL,KEY_PAGE_DOWN,KEY_NULL,KEY_NULL
 };
 
-// Secondary (uppercase/symbols)
+/* Secondary (uppercase / shifted) */
 static const char keyboard_map_secondary[128] = {
     KEY_NULL, KEY_ESCAPE,
     '!','@','#','$','%','^','&','*','(',')','_','+', '\b','\t',
     'Q','W','E','R','T','Y','U','I','O','P','{','}','\n', KEY_NULL,
     'A','S','D','F','G','H','J','K','L',':','"','~', KEY_NULL,
     '|','Z','X','C','V','B','N','M','<','>','?', KEY_NULL, KEY_NULL,
-    KEY_NULL,' ', KEY_NULL, KEY_F1, KEY_F2, KEY_F3, KEY_F4, KEY_F5,
-    KEY_F6,KEY_F7,KEY_F8,KEY_F9,KEY_F10,KEY_NULL,KEY_NULL,
-    KEY_HOME,KEY_UP,KEY_PAGE_UP,'-',KEY_LEFT,KEY_NULL,KEY_RIGHT,'+',
-    KEY_END,KEY_DOWN,KEY_PAGE_DOWN,KEY_INSERT,KEY_DELETE
+    KEY_NULL,' ', KEY_NULL, KEY_NULL, KEY_NULL, KEY_NULL, KEY_NULL, KEY_NULL,
+    KEY_NULL,KEY_NULL,KEY_NULL,KEY_NULL,KEY_NULL,KEY_NULL,KEY_NULL,
+    KEY_HOME,KEY_NULL,KEY_PAGE_UP,'-',KEY_NULL,KEY_NULL,KEY_NULL,'+',
+    KEY_END,KEY_NULL,KEY_PAGE_DOWN,KEY_NULL,KEY_NULL
 };
 
 /* -------------------------------------------------------------------------- */
 /*  IRQ Handler & Initialization                                              */
 /* -------------------------------------------------------------------------- */
 void keyboard_irq_handler(void) {
+    if (!active_proc) return;
     unsigned int c = keyboard_poll();
-    if (c)
-        tty_input(c); // send key to TTY
+    if (c && active_proc->trapframe)
+        active_proc->trapframe->eax = c;
 }
 
 void keyboard_init(void) {
@@ -115,6 +127,7 @@ unsigned int keyboard_decode(unsigned int c) {
     unsigned int key_pressed = KEY_PRESSED(c);
 
     switch (c & ~0x80) {
+        /* Modifier keys ---------------------------------------------------- */
         case KEY_CTRL_L:
         case KEY_CTRL_R:
             if (key_pressed) kbd_status |= KEY_STATUS_CTRL;
@@ -144,21 +157,19 @@ unsigned int keyboard_decode(unsigned int c) {
         default:
             if (!key_pressed) break;
 
-            // Map to correct key layout
+            /* Determine ASCII char ----------------------------------------- */
             if ((kbd_status & KEY_STATUS_SHIFT) ^ (kbd_status & KEY_STATUS_CAPS))
                 c = keyboard_map_secondary[c];
             else
                 c = keyboard_map_primary[c];
 
-            /* ---- Special Combos ---- */
-
-            // ALT + 0–9 → switch TTY
+            /* ALT + digit → TTY select ------------------------------------- */
             if (kbd_status & KEY_STATUS_ALT && c >= '0' && c <= '9') {
                 tty_select(c - '0');
                 return KEY_NULL;
             }
 
-            // ESC × 3 → exit kernel
+            /* ESC ×3 → exit kernel ----------------------------------------- */
             if (c == KEY_ESCAPE) {
                 if (++esc_status == 3) kernel_exit();
                 return KEY_NULL;
@@ -166,24 +177,37 @@ unsigned int keyboard_decode(unsigned int c) {
                 esc_status = 0;
             }
 
-            // CTRL combos
+            /* CTRL combinations -------------------------------------------- */
             if (kbd_status & KEY_STATUS_CTRL) {
-                if (c == '+' || c == '=') {
-                    kernel_set_log_level(kernel_get_log_level() + 1);
-                    return KEY_NULL;
-                } else if (c == '-' || c == '_') {
-                    kernel_set_log_level(kernel_get_log_level() - 1);
-                    return KEY_NULL;
-                } else if (c == 'p' || c == 'P') {
-                    kernel_panic("CTRL+P pressed — triggering panic!");
-                    return KEY_NULL;
-                } else if (c == 'l' || c == 'L') {
-                    kernel_log_info("Current log level: %d", kernel_get_log_level());
-                    return KEY_NULL;
+                switch (c) {
+                    case '+': case '=':
+                        kernel_set_log_level(kernel_get_log_level() + 1);
+                        return KEY_NULL;
+                    case '-': case '_':
+                        kernel_set_log_level(kernel_get_log_level() - 1);
+                        return KEY_NULL;
+                    case 'p': case 'P':
+                        kernel_panic("CTRL+P pressed — triggering panic!");
+                        return KEY_NULL;
+                    case 'l': case 'L':
+                        kernel_log_info("Current log level: %d", kernel_get_log_level());
+                        return KEY_NULL;
+                    case 'n': case 'N':
+                        kernel_spawn_test_process();
+                        return KEY_NULL;
+                    case 't': case 'T':
+                        if (vga_cursor_enabled()) vga_cursor_disable();
+                        else vga_cursor_enable();
+                        return KEY_NULL;
+                    case 'b': case 'B':
+                        breakpoint();
+                        return KEY_NULL;
+                    default:
+                        break;
                 }
             }
 
-            // Scrolling keys
+            /* Navigation / scrollback -------------------------------------- */
             if (c == KEY_HOME) {
                 tty_scroll_top();
                 return KEY_NULL;
@@ -197,6 +221,10 @@ unsigned int keyboard_decode(unsigned int c) {
                 tty_scroll_down();
                 return KEY_NULL;
             }
+
+            /* Normal printable char → TTY ---------------------------------- */
+            if (c != KEY_NULL)
+                tty_handle_input((char)c);
 
             return c;
     }

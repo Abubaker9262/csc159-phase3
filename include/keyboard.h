@@ -4,8 +4,12 @@
  *
  * Keyboard Functions
  */
-#ifndef KBD_H
-#define KBD_H
+#ifndef KEYBOARD_H
+#define KEYBOARD_H
+
+// Keyboard I/O ports
+#define KBD_PORT_DATA           0x60
+#define KBD_PORT_STAT           0x64
 
 // Special key definitions
 #define KEY_NULL                0x00
@@ -37,48 +41,57 @@
 #define KEY_F11                 0xFB
 #define KEY_F12                 0xFC
 
+// Modifier/Special Keys
+#define KEY_LEFT_CTRL           0xFC
+#define KEY_RIGHT_CTRL          0xFD
+#define KEY_LEFT_SHIFT          0xFE
+#define KEY_RIGHT_SHIFT         0xFF
+#define KEY_LEFT_ALT            0xFA
+#define KEY_RIGHT_ALT           0xFB
+#define KEY_CAPS_LOCK           0xF0
+#define KEY_NUM_LOCK            0xF1
+#define KEY_SCROLL_LOCK         0xF2
+
+// Extended Keys
+#define KEY_KP_ENTER            0xE1
+#define KEY_KP_FORWARD_SLASH    0xE2
+#define KEY_KP_ASTERISK         0xE3
+#define KEY_KP_MINUS            0xE4
+#define KEY_KP_PLUS             0xE5
+#define KEY_KP_0                0xE6
+#define KEY_KP_1                0xE7
+#define KEY_KP_2                0xE8
+#define KEY_KP_3                0xE9
+#define KEY_KP_4                0xEA
+#define KEY_KP_5                0xEB
+#define KEY_KP_6                0xEC
+#define KEY_KP_7                0xED
+#define KEY_KP_8                0xEE
+#define KEY_KP_9                0xEF
+#define KEY_KP_PERIOD           0xF3
+
+// Fake shift / debug
+#define KEY_FAKE_LEFT_SHIFT     0xF4
+#define KEY_FAKE_RIGHT_SHIFT    0xF5
+#define KEY_CTRL_PRINT_SCREEN   0xF6
+#define KEY_CTRL_BREAK          0xF7
+#define KEY_LEFT_WINDOWS        0xF8
+#define KEY_RIGHT_WINDOWS       0xF9
+#define KEY_MENU                0xFA
+
 #ifndef ASSEMBLER
 
-/**
- * Initializes keyboard data structures and variables
- */
+// Initialization
 void keyboard_init(void);
 
-/**
- * Scans for keyboard input and returns the raw character data
- * @return raw character data from the keyboard
- */
+// Polling / Reading
 unsigned int keyboard_scan(void);
-
-/**
- * Polls for a keyboard character to be entered.
- *
- * If a keyboard character data is present, will scan and return
- * the decoded keyboard output.
- *
- * @return decoded character or KEY_NULL (0) for any character
- *         that cannot be decoded
- */
 unsigned int keyboard_poll(void);
-
-/**
- * Blocks until a keyboard character has been entered
- * @return decoded character entered by the keyboard or KEY_NULL
- *         for any character that cannot be decoded
- */
 unsigned int keyboard_getc(void);
 
-/**
- * Processes raw keyboard input and decodes it.
- *
- * Should keep track of the keyboard status for the following keys:
- *   SHIFT, CTRL, ALT, CAPS, NUMLOCK
- *
- * For all other characters, they should be decoded/mapped to ASCII
- * or ASCII-friendly characters.
- *
- * For any character that cannot be mapped, KEY_NULL should be returned.
- */
+// Decoding
 unsigned int keyboard_decode(unsigned int c);
+
 #endif
 #endif
+

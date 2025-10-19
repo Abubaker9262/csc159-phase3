@@ -128,3 +128,5 @@ help:
 	@echo "  make tag       -- Generate ctags file"
 	@echo ""
 
+
+SRC += src/kproc.c src/scheduler.c

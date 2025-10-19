@@ -10,7 +10,6 @@
 
 #include "ringbuf.h"
 
-
 /* -------------------------------------------------------------------------- */
 /*  Configuration                                                             */
 /* -------------------------------------------------------------------------- */
@@ -74,6 +73,10 @@ void tty_scroll_up(void);
 void tty_scroll_down(void);
 void tty_scroll_top(void);
 void tty_scroll_bottom(void);
+
+// Color controls (Extra Credit)
+void tty_change_fg_color(void);
+void tty_change_bg_color(void);
 
 #endif /* _TTY_H_ */
 

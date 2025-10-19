@@ -10,6 +10,7 @@
 #include "kernel.h"
 #include "queue.h"
 #include "timer.h"
+#include "scheduler.h"  // ✅ Phase 3: Added for scheduler_run()
 
 /* -------------------------------------------------------------------------- */
 /*  Data Structures                                                           */
@@ -102,6 +103,9 @@ void timer_irq_handler(void) {
             }
         }
     }
+
+    // ✅ Phase 3 addition: invoke scheduler each tick
+    scheduler_run();
 }
 
 /* -------------------------------------------------------------------------- */

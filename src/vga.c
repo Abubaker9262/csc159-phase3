@@ -2,232 +2,259 @@
  * CPE/CSC 159 - Operating System Pragmatics
  * California State University, Sacramento
  *
+ * VGA Text Mode Driver (Enhanced)
+ * --------------------------------
+ * Features:
+ *  - Hardware cursor control
+ *  - Smooth scrolling
+ *  - Scrollback buffer (512 lines)
+ *  - Safe, modular, and TTY-compatible
  */
+
 #include <spede/machine/io.h>
 #include <spede/stdarg.h>
 #include <spede/stdio.h>
-
+#include <stdbool.h>
+#include "bit.h"
 #include "kernel.h"
 #include "tty.h"
 #include "vga.h"
 
-// VGA Address Port -> Set the register address to write data into
+// VGA ports
 #define VGA_PORT_ADDR 0x3D4
-// VGA Data Port -> The data to be written into the register
 #define VGA_PORT_DATA 0x3D5
 
-// VGA text mode width and height
-#define VGA_WIDTH 80
+// VGA text mode size
+#define VGA_WIDTH  80
 #define VGA_HEIGHT 25
 
-// Macros to make writing characters easier
+// Base memory address for VGA text mode
 #define VGA_BASE ((unsigned short *)(0xB8000))
 
+// Scrollback configuration
+#define VGA_SCROLLBACK_LINES 512
 
-// Current x position (column)
-int vga_pos_x = 0;
+// Globals for VGA state
+static unsigned int vga_pos_x;
+static unsigned int vga_pos_y;
+static unsigned int vga_color_bg;
+static unsigned int vga_color_fg;
+static bool vga_cursor_enabled_flag;
 
-// Current y position (row)
-int vga_pos_y = 0;
+// Scrolling control
+int vga_scroll = 1; // enabled by default
 
-// Current background color, default to black
-int vga_color_bg = VGA_COLOR_BLACK;
+// Scrollback buffer
+static unsigned short scrollback[VGA_SCROLLBACK_LINES][VGA_WIDTH];
+static unsigned int scrollback_head = 0;   // next write index
+static unsigned int scrollback_tail = 0;   // oldest line index
+static unsigned int scrollback_count = 0;  // number of valid lines
+static int scrollback_offset = 0;          // how far back user has scrolled
 
-// Current foreground color, default to light grey
-int vga_color_fg = VGA_COLOR_LIGHT_GREY;
+// Forward declaration
+static void vga_cursor_update(int row, int col);
+static void vga_scroll_buffer_push(const unsigned short *line);
+static void vga_refresh_from_buffer(void);
 
-// VGA text mode cursor status
-int vga_cursor = 0;
-
-// Optionally enable/disable scrolling
-int vga_scroll = 0;
-
-/**
- * Initializes the VGA driver and configuration
- *  - Defaults variables
- *  - Clears the screen
- */
+/* -------------------------------------------------------------------------- */
+/* Initialization                                                             */
+/* -------------------------------------------------------------------------- */
 void vga_init(void) {
+    kernel_log_info("Initializing VGA driver (with scrollback)");
+
     vga_pos_x = 0;
     vga_pos_y = 0;
     vga_color_bg = VGA_COLOR_BLACK;
     vga_color_fg = VGA_COLOR_LIGHT_GREY;
-    vga_cursor = 0; // default disabled
+    vga_cursor_enabled_flag = false;
 
-    kernel_log_info("Initializing VGA driver");
-
-    if (vga_cursor) {
-        // Enable the cursor
-        vga_cursor_enable();
-    } else {
-        // Disable the cursor
-        vga_cursor_disable();
-    }
-
-    // Clear the screen
+    // Clear video memory and scrollback
     vga_clear();
+    scrollback_head = scrollback_tail = scrollback_count = scrollback_offset = 0;
+
+    vga_cursor_disable();
 }
 
-/**
- * Sets the cursor position to the current VGA row/column (x/y)
- * position if the cursor is enabled.
- */
-void vga_cursor_update(void) {
-    if (vga_cursor) {
-        unsigned short pos = vga_pos_x + vga_pos_y * VGA_WIDTH;
-
-        outportb(VGA_PORT_ADDR, 0x0F);
-        outportb(VGA_PORT_DATA, (unsigned char)(pos & 0xFF));
-        outportb(VGA_PORT_ADDR, 0x0E);
-        outportb(VGA_PORT_DATA, (unsigned char)((pos >> 8) & 0xFF));
-    }
-}
-
-/**
- * Clears the VGA output and sets the background and foreground colors
- */
+/* -------------------------------------------------------------------------- */
+/* Clearing and color control                                                 */
+/* -------------------------------------------------------------------------- */
 void vga_clear(void) {
-    volatile unsigned short *vga_buf = VGA_BASE;
+    for (unsigned int y = 0; y < VGA_HEIGHT; y++) {
+        for (unsigned int x = 0; x < VGA_WIDTH; x++) {
+            VGA_BASE[y * VGA_WIDTH + x] = VGA_CHAR(vga_color_bg, vga_color_fg, ' ');
+        }
+    }
+    vga_pos_x = vga_pos_y = 0;
+    vga_cursor_update(vga_pos_y, vga_pos_x);
+}
+
+void vga_clear_bg(int bg) {
+    if (bg < 0 || bg > 0xF) return;
+    volatile unsigned short *vga_ptr = VGA_BASE;
+    unsigned short new_attr = VGA_ATTR(bg, vga_color_fg) << 8;
 
     for (unsigned int i = 0; i < VGA_WIDTH * VGA_HEIGHT; i++) {
-        vga_buf[i] = VGA_CHAR(vga_color_bg, vga_color_fg, ' ');
+        unsigned short ch = vga_ptr[i] & 0x00FF;
+        vga_ptr[i] = new_attr | ch;
     }
-
-    vga_set_xy(0, 0);
+    vga_color_bg = bg;
 }
 
-
-/**
- * Clears the screen and sets a new background color
- */
-void vga_clear_bg(int bg) {
-    vga_set_bg(bg);
-    vga_clear();
-}
-
-/**
- * Clears the screen and sets a new foreground color
- */
 void vga_clear_fg(int fg) {
-    vga_set_fg(fg);
-    vga_clear();
+    if (fg < 0 || fg > 0xF) return;
+    volatile unsigned short *vga_ptr = VGA_BASE;
+    unsigned short new_attr = VGA_ATTR(vga_color_bg, fg) << 8;
+
+    for (unsigned int i = 0; i < VGA_WIDTH * VGA_HEIGHT; i++) {
+        unsigned short ch = vga_ptr[i] & 0x00FF;
+        vga_ptr[i] = new_attr | ch;
+    }
+    vga_color_fg = fg;
 }
 
-/**
- * Sets the current X/Y (column/row) position
- *
- * @param x - x position (0 to VGA_WIDTH-1)
- * @param y - y position (0 to VGA_HEIGHT-1)
- */
+/* -------------------------------------------------------------------------- */
+/* Cursor and position                                                        */
+/* -------------------------------------------------------------------------- */
 void vga_set_xy(int x, int y) {
-    if (x < 0) {
-        vga_pos_x = 0;
-    } else if (x >= VGA_WIDTH) {
-        vga_pos_x = VGA_WIDTH - 1;
-    } else {
-        vga_pos_x = x;
-    }
-
-    if (y < 0) {
-        vga_pos_y = 0;
-    } else if (y >= VGA_HEIGHT) {
-        vga_pos_y = VGA_HEIGHT - 1;
-    } else {
-        vga_pos_y = y;
-    }
-
-    vga_cursor_update();
+    if (x < 0 || x >= VGA_WIDTH || y < 0 || y >= VGA_HEIGHT) return;
+    vga_pos_x = (unsigned int)x;
+    vga_pos_y = (unsigned int)y;
+    vga_cursor_update(vga_pos_y, vga_pos_x);
 }
 
-/**
- * Convenience wrapper for assignment spec
- */
-void vga_set_rowcol(int row, int col) {
-    vga_set_xy(col, row); // our xy uses x=col,y=row
-}
+int vga_get_x(void) { return (int)vga_pos_x; }
+int vga_get_y(void) { return (int)vga_pos_y; }
 
-/**
- * Gets the current X (column) position
- */
-int vga_get_x(void) {
-    return vga_pos_x;
-}
-
-/**
- * Gets the current Y (row) position
- */
-int vga_get_y(void) {
-    return vga_pos_y;
-}
-
-/**
- * Get row (assignment spec)
- */
-int vga_get_row(void) {
-    return vga_pos_y;
-}
-
-/**
- * Get col (assignment spec)
- */
-int vga_get_col(void) {
-    return vga_pos_x;
-}
-
-/**
- * Sets the background color for future writes
- */
 void vga_set_bg(int bg) {
-    if (bg >= 0 && bg <= 0xF) {
-        vga_color_bg = bg;
-    }
+    if (bg >= 0 && bg <= 0xF) vga_color_bg = (unsigned int)bg;
 }
 
-int vga_get_bg(void) {
-    return vga_color_bg;
-}
-
-/**
- * Sets the foreground/text color for future writes
- */
 void vga_set_fg(int fg) {
-    if (fg >= 0 && fg <= 0xF) {
-        vga_color_fg = fg;
+    if (fg >= 0 && fg <= 0xF) vga_color_fg = (unsigned int)fg;
+}
+
+int vga_get_bg(void) { return (int)vga_color_bg; }
+int vga_get_fg(void) { return (int)vga_color_fg; }
+
+/* -------------------------------------------------------------------------- */
+/* Cursor hardware control                                                    */
+/* -------------------------------------------------------------------------- */
+void vga_cursor_enable(void) {
+    outportb(VGA_PORT_ADDR, 0x09);
+    unsigned char max_scan = inportb(VGA_PORT_DATA) & 0x1F;
+
+    outportb(VGA_PORT_ADDR, 0x0A);
+    unsigned char start_reg = inportb(VGA_PORT_DATA);
+    start_reg &= ~0x20; // clear disable bit
+    start_reg = (start_reg & 0xE0) | 0x00;
+
+    outportb(VGA_PORT_ADDR, 0x0A);
+    outportb(VGA_PORT_DATA, start_reg);
+
+    outportb(VGA_PORT_ADDR, 0x0B);
+    outportb(VGA_PORT_DATA, max_scan);
+
+    vga_cursor_enabled_flag = true;
+    tty_update(0);
+}
+
+void vga_cursor_disable(void) {
+    outportb(VGA_PORT_ADDR, 0x0A);
+    unsigned char start_reg = inportb(VGA_PORT_DATA);
+    outportb(VGA_PORT_ADDR, 0x0A);
+    outportb(VGA_PORT_DATA, start_reg | 0x20);
+    vga_cursor_enabled_flag = false;
+}
+
+bool vga_cursor_enabled(void) { return vga_cursor_enabled_flag; }
+
+static void vga_cursor_update(int row, int col) {
+    if (!vga_cursor_enabled_flag) return;
+    unsigned short pos = (row * VGA_WIDTH) + col;
+    outportb(VGA_PORT_ADDR, 0x0E);
+    outportb(VGA_PORT_DATA, (unsigned char)((pos >> 8) & 0xFF));
+    outportb(VGA_PORT_ADDR, 0x0F);
+    outportb(VGA_PORT_DATA, (unsigned char)(pos & 0xFF));
+}
+
+/* -------------------------------------------------------------------------- */
+/* Scrollback buffer helpers                                                  */
+/* -------------------------------------------------------------------------- */
+
+// Push a line (80 chars) into the scrollback ring buffer
+static void vga_scroll_buffer_push(const unsigned short *line) {
+    for (unsigned int i = 0; i < VGA_WIDTH; i++) {
+        scrollback[scrollback_head][i] = line[i];
+    }
+    scrollback_head = (scrollback_head + 1) % VGA_SCROLLBACK_LINES;
+    if (scrollback_count < VGA_SCROLLBACK_LINES)
+        scrollback_count++;
+    else
+        scrollback_tail = (scrollback_tail + 1) % VGA_SCROLLBACK_LINES;
+}
+
+// Redraw visible VGA area from the scrollback + screen window
+static void vga_refresh_from_buffer(void) {
+    int visible_start = (int)scrollback_head - scrollback_offset - VGA_HEIGHT;
+    if (visible_start < 0)
+        visible_start += VGA_SCROLLBACK_LINES;
+
+    for (unsigned int y = 0; y < VGA_HEIGHT; y++) {
+        int src_line = (visible_start + y) % VGA_SCROLLBACK_LINES;
+        unsigned short *dst = &VGA_BASE[y * VGA_WIDTH];
+        for (unsigned int x = 0; x < VGA_WIDTH; x++) {
+            dst[x] = scrollback[src_line][x];
+        }
     }
 }
 
-int vga_get_fg(void) {
-    return vga_color_fg;
+/* -------------------------------------------------------------------------- */
+/* Scrollback navigation                                                      */
+/* -------------------------------------------------------------------------- */
+
+void vga_scroll_up(void) {
+    if (scrollback_count <= VGA_HEIGHT) return;
+    if (scrollback_offset + 1 < (int)(scrollback_count - VGA_HEIGHT)) {
+        scrollback_offset++;
+        vga_refresh_from_buffer();
+    }
 }
 
-/**
- * Prints the character on the screen at current x/y without moving
- */
+void vga_scroll_down(void) {
+    if (scrollback_offset > 0) {
+        scrollback_offset--;
+        vga_refresh_from_buffer();
+    }
+}
+
+/* -------------------------------------------------------------------------- */
+/* Character output                                                           */
+/* -------------------------------------------------------------------------- */
+
 void vga_setc(char c) {
-    unsigned short *vga_buf = VGA_BASE;
-    vga_buf[vga_pos_x + vga_pos_y * VGA_WIDTH] = VGA_CHAR(vga_color_bg, vga_color_fg, c);
+    VGA_BASE[vga_pos_y * VGA_WIDTH + vga_pos_x] =
+        VGA_CHAR(vga_color_bg, vga_color_fg, c);
 }
 
-/**
- * Prints a character on the screen with cursor movement, scrolling, specials
- */
 void vga_putc(char c) {
-    unsigned short *vga_buf = VGA_BASE;
+    bool printable = (c >= 0x20 && c <= 0x7E);
 
     switch (c) {
         case '\b':
-            if (vga_pos_x != 0) {
-                vga_pos_x--;
-            } else if (vga_pos_y != 0) {
+            if (vga_pos_x > 0) vga_pos_x--;
+            else if (vga_pos_y > 0) {
                 vga_pos_y--;
                 vga_pos_x = VGA_WIDTH - 1;
             }
-            vga_buf[vga_pos_x + vga_pos_y * VGA_WIDTH] =
-                VGA_CHAR(vga_color_bg, vga_color_fg, 0x00);
+            vga_setc(' ');
             break;
 
         case '\t':
-            vga_pos_x += 4 - vga_pos_x % 4;
+            vga_pos_x = (vga_pos_x + 4) & ~3;
+            if (vga_pos_x >= VGA_WIDTH) {
+                vga_pos_x = 0;
+                vga_pos_y++;
+            }
             break;
 
         case '\r':
@@ -240,9 +267,10 @@ void vga_putc(char c) {
             break;
 
         default:
-            vga_buf[vga_pos_x + vga_pos_y * VGA_WIDTH] =
-                VGA_CHAR(vga_color_bg, vga_color_fg, c);
-            vga_pos_x++;
+            if (printable) {
+                vga_setc(c);
+                vga_pos_x++;
+            }
             break;
     }
 
@@ -251,126 +279,48 @@ void vga_putc(char c) {
         vga_pos_y++;
     }
 
-    if (vga_scroll) {
-        if (vga_pos_y >= VGA_HEIGHT) {
-            for (unsigned int i = 0; i < VGA_WIDTH * (VGA_HEIGHT - 1); i++) {
-                vga_buf[i] = vga_buf[VGA_WIDTH + i];
-            }
+    if (vga_pos_y >= VGA_HEIGHT) {
+        // Push the top line into scrollback
+        vga_scroll_buffer_push(VGA_BASE);
 
-            for (unsigned int i = 0; i < VGA_WIDTH; i++) {
-                vga_buf[i + (VGA_WIDTH * (VGA_HEIGHT - 1))] =
-                    VGA_CHAR(vga_color_bg, vga_color_fg, ' ');
+        // Scroll screen memory up
+        for (unsigned int i = 0; i < VGA_HEIGHT - 1; i++) {
+            for (unsigned int j = 0; j < VGA_WIDTH; j++) {
+                VGA_BASE[i * VGA_WIDTH + j] = VGA_BASE[(i + 1) * VGA_WIDTH + j];
             }
-
-            vga_pos_y = VGA_HEIGHT - 1;
         }
+
+        // Clear bottom line
+        for (unsigned int j = 0; j < VGA_WIDTH; j++) {
+            VGA_BASE[(VGA_HEIGHT - 1) * VGA_WIDTH + j] =
+                VGA_CHAR(vga_color_bg, vga_color_fg, ' ');
+        }
+
+        vga_pos_y = VGA_HEIGHT - 1;
+        scrollback_offset = 0; // reset scrollback view to bottom
     }
 
-    vga_cursor_update();
+    vga_cursor_update(vga_pos_y, vga_pos_x);
 }
 
-/**
- * Prints a string on the screen at current position
- */
 void vga_puts(char *s) {
-    if (s == NULL) {
-        return;
-    }
-    while (*s != '\0') {
-        vga_putc(*s);
-        s++;
-    }
+    if (!s) return;
+    while (*s) vga_putc(*s++);
 }
 
-/**
- * Print a char at specific x,y,bg,fg (does not change current state)
- */
+/* -------------------------------------------------------------------------- */
+/* Direct coordinate output                                                   */
+/* -------------------------------------------------------------------------- */
 void vga_putc_at(int x, int y, int bg, int fg, char c) {
-    int cur_x = vga_pos_x;
-    int cur_y = vga_pos_y;
-    int cur_bg = vga_color_bg;
-    int cur_fg = vga_color_fg;
-    int cur_cursor = vga_cursor;
-
-    if (x < 0) x = 0;
-    else if (x >= VGA_WIDTH) x = VGA_WIDTH - 1;
-
-    if (y < 0) y = 0;
-    else if (y >= VGA_HEIGHT) y = VGA_HEIGHT - 1;
-
-    vga_pos_x = x;
-    vga_pos_y = y;
-    vga_color_bg = bg & 0x7;
-    vga_color_fg = fg & 0xf;
-    vga_cursor = 0;
-
-    vga_putc(c);
-
-    vga_pos_x = cur_x;
-    vga_pos_y = cur_y;
-    vga_color_bg = cur_bg;
-    vga_color_fg = cur_fg;
-    vga_cursor = cur_cursor;
+    if (x < 0 || x >= VGA_WIDTH || y < 0 || y >= VGA_HEIGHT) return;
+    VGA_BASE[y * VGA_WIDTH + x] = VGA_CHAR(bg & 0x7, fg & 0xF, c);
 }
 
-/**
- * Print string at x,y,bg,fg (does not change current state)
- */
 void vga_puts_at(int x, int y, int bg, int fg, char *s) {
-    int cur_x = vga_pos_x;
-    int cur_y = vga_pos_y;
-    int cur_bg = vga_color_bg;
-    int cur_fg = vga_color_fg;
-    int cur_cursor = vga_cursor;
-
-    if (x < 0) x = 0;
-    else if (x >= VGA_WIDTH) x = VGA_WIDTH - 1;
-
-    if (y < 0) y = 0;
-    else if (y >= VGA_HEIGHT) y = VGA_HEIGHT - 1;
-
-    vga_pos_x = x;
-    vga_pos_y = y;
-    vga_color_bg = bg & 0x7;
-    vga_color_fg = fg & 0xf;
-    vga_cursor = 0;
-
-    while (*s != '\0') {
-        vga_putc(*s);
-        s++;
+    if (!s || x < 0 || x >= VGA_WIDTH || y < 0 || y >= VGA_HEIGHT) return;
+    unsigned int col = x;
+    while (*s && col < VGA_WIDTH) {
+        vga_putc_at(col++, y, bg, fg, *s++);
     }
-
-    vga_pos_x = cur_x;
-    vga_pos_y = cur_y;
-    vga_color_bg = cur_bg;
-    vga_color_fg = cur_fg;
-    vga_cursor = cur_cursor;
-}
-
-/**
- * Enables the VGA text mode cursor
- */
-void vga_cursor_enable(void) {
-    vga_cursor = 1;
-    outportb(VGA_PORT_ADDR, 0x0A);
-    outportb(VGA_PORT_DATA, (inportb(VGA_PORT_DATA) & 0xC0) | 0xE);
-    outportb(VGA_PORT_ADDR, 0x0B);
-    outportb(VGA_PORT_DATA, (inportb(VGA_PORT_DATA) & 0xE0) | 0xF);
-}
-
-/**
- * Disables the VGA text mode cursor
- */
-void vga_cursor_disable(void) {
-    vga_cursor = 0;
-    outportb(VGA_PORT_ADDR, 0x0A);
-    outportb(VGA_PORT_DATA, 0x20);
-}
-
-/**
- * Returns whether cursor is enabled
- */
-int vga_cursor_enabled(void) {
-    return vga_cursor;
 }
 

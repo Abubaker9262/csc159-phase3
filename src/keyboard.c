@@ -8,6 +8,8 @@
 #include <spede/stdio.h>
 #include <spede/machine/io.h>
 #include <spede/machine/proc_reg.h>
+#include <stdbool.h>
+
 
 #include "kernel.h"
 #include "keyboard.h"
@@ -38,11 +40,11 @@
 #define KEY_SHIFT_R  0x36
 #define KEY_CAPS     0x3A
 #define KEY_NUMLOCK  0x45
-#define KEY_ESCAPE   0x01
-#define KEY_HOME     0x47
-#define KEY_END      0x4F
-#define KEY_PAGE_UP  0x49
-#define KEY_PAGE_DOWN 0x51
+//#define KEY_ESCAPE   0x01
+//#define KEY_HOME     0x47
+//#define KEY_END      0x4F
+//#define KEY_PAGE_UP  0x49
+//#define KEY_PAGE_DOWN 0x51
 
 #define KEY_PRESSED(c)  (((c) & 0x80) == 0)
 #define KEY_RELEASED(c) (((c) & 0x80) != 0)
@@ -123,8 +125,16 @@ unsigned int keyboard_getc(void) {
 /* -------------------------------------------------------------------------- */
 /*  Decode Logic                                                              */
 /* -------------------------------------------------------------------------- */
+
+
+
 unsigned int keyboard_decode(unsigned int c) {
+
+bool is_release = (c & 0x80) != 0;
+
     unsigned int key_pressed = KEY_PRESSED(c);
+unsigned int raw_scancode = c & 0x7F;
+
 
     switch (c & ~0x80) {
         /* Modifier keys ---------------------------------------------------- */
@@ -192,9 +202,21 @@ unsigned int keyboard_decode(unsigned int c) {
                     case 'l': case 'L':
                         kernel_log_info("Current log level: %d", kernel_get_log_level());
                         return KEY_NULL;
-                    case 'n': case 'N':
-                        kernel_spawn_test_process();
-                        return KEY_NULL;
+                   case 'n':case 'N':
+                     if (!is_release) {
+                      kernel_log_info("Ctrl-N detected — spawning new process");
+                       kproc_create(kproc_test, "temp", PROC_TYPE_KERNEL);
+                       }
+                         return KEY_NULL;
+
+                        case 'q': case 'Q':
+    if (!is_release && active_proc && active_proc->pid != 0) {
+        kernel_log_info("Ctrl-Q detected — killing active process %d", active_proc->pid);
+        kproc_destroy(active_proc);
+    }
+    return KEY_NULL;
+
+
                     case 't': case 'T':
                         if (vga_cursor_enabled()) vga_cursor_disable();
                         else vga_cursor_enable();
@@ -208,23 +230,28 @@ unsigned int keyboard_decode(unsigned int c) {
             }
 
             /* Navigation / scrollback -------------------------------------- */
-            if (c == KEY_HOME) {
-                tty_scroll_top();
-                return KEY_NULL;
-            } else if (c == KEY_END) {
-                tty_scroll_bottom();
-                return KEY_NULL;
-            } else if (c == KEY_PAGE_UP) {
-                tty_scroll_up();
-                return KEY_NULL;
-            } else if (c == KEY_PAGE_DOWN) {
-                tty_scroll_down();
-                return KEY_NULL;
-            }
+            if (raw_scancode == KEY_HOME) {
+                if (!is_release) tty_scroll_top();
+                 return KEY_NULL;
+              } else if (raw_scancode == KEY_END) {
+               if (!is_release) tty_scroll_bottom();
+               return KEY_NULL;
+
+                    } else if (raw_scancode == KEY_PAGE_UP) {
+                  if (!is_release) tty_scroll_up();
+                   return KEY_NULL;
+
+
+                  } else if (raw_scancode == KEY_PAGE_DOWN) {
+               if (!is_release) tty_scroll_down();
+             return KEY_NULL;
+         }
+
 
             /* Normal printable char → TTY ---------------------------------- */
             if (c != KEY_NULL)
-                tty_handle_input((char)c);
+                tty_update((char)c);
+
 
             return c;
     }

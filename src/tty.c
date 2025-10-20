@@ -1,8 +1,9 @@
+
 /**
  * CPE/CSC 159 - Operating System Pragmatics
  * California State University, Sacramento
  *
- * Virtual TTY Implementation (with scrollback support + Phase 3 updates)
+ * Virtual TTY Implementation ( Phase 3 updates)
  */
 
 #include <spede/string.h>
@@ -99,6 +100,7 @@ void tty_update(char c) {
         active_tty->pos_y = VGA_HEIGHT - 1;
     }
 
+   if (active_tty->pos_scroll == 0)
     active_tty->refresh = 1;
 }
 
@@ -127,26 +129,36 @@ void tty_refresh(void) {
                 vga_putc_at(x, y, active_tty->color_bg, active_tty->color_fg, c);
             }
         }
-    } else {
-        char temp_line[VGA_WIDTH];
-        int total_lines = TTY_SCROLLBACK;
-        int lines = (active_tty->pos_scroll > total_lines)
-                    ? total_lines
-                    : active_tty->pos_scroll;
+    }
+ else {
+    char temp_line[VGA_WIDTH];
+    int total_lines = TTY_SCROLLBACK;
+    int lines = (active_tty->pos_scroll > total_lines)
+                ? total_lines
+                : active_tty->pos_scroll;
 
-        int skip = total_lines - lines;
+    int skip = total_lines - lines;
 
-        for (int i = 0; i < skip; i++)
-            ringbuf_read_mem(&active_tty->scrollback, temp_line, VGA_WIDTH);
+    // ✅ Save scrollback read head before rendering
+    int saved_head = active_tty->scrollback.head;
 
-        for (int y = 0; y < VGA_HEIGHT; y++) {
-            int read = ringbuf_read_mem(&active_tty->scrollback, temp_line, VGA_WIDTH);
-            for (int x = 0; x < VGA_WIDTH; x++) {
-                char c = (x < read) ? temp_line[x] : ' ';
-                vga_putc_at(x, y, active_tty->color_bg, active_tty->color_fg, c);
-            }
+    // Skip lines we don't want to draw
+    for (int i = 0; i < skip; i++)
+        ringbuf_read_mem(&active_tty->scrollback, temp_line, VGA_WIDTH);
+
+    // Draw visible portion of scrollback
+    for (int y = 0; y < VGA_HEIGHT; y++) {
+        int read = ringbuf_read_mem(&active_tty->scrollback, temp_line, VGA_WIDTH);
+        for (int x = 0; x < VGA_WIDTH; x++) {
+            char c = (x < read) ? temp_line[x] : ' ';
+            vga_putc_at(x, y, active_tty->color_bg, active_tty->color_fg, c);
         }
     }
+
+    // ✅ Restore scrollback read head so data isn't lost
+    active_tty->scrollback.head = saved_head;
+}
+
 
     active_tty->refresh = 0;
 }
@@ -189,3 +201,9 @@ void tty_change_bg_color(void) {
     active_tty->refresh = 1;
 }
 
+/* Write a message to the active TTY */
+void tty_write(const char *msg) {
+    while (*msg) {
+        tty_update(*msg++);
+    }
+}

@@ -9,6 +9,7 @@
 
 #include <spede/stdio.h>
 #include "tty.h"
+#include <stdbool.h>
 
 #define VGA_BASE                ((unsigned short *)(0xB8000))
 #define VGA_ATTR(bg, fg)        (((bg & 0xf) << 4) | (fg & 0xf))
@@ -186,5 +187,7 @@ void vga_cursor_disable(void);
  * Refresh the VGA for the given TTY
  */
 void vga_tty_refresh(tty_t *tty);
+
+bool vga_cursor_enabled(void);
 
 #endif

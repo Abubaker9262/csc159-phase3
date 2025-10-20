@@ -9,7 +9,6 @@
 #include "kernel.h"
 #include "interrupts.h"
 
-
 #define KDATA_SEG   0x10          // Kernel data segment (flat)
 
 .comm kstack, KSTACK_SIZE, 1      // Allocate kernel stack
@@ -46,7 +45,9 @@ kernel_enter:
     pushl %fs
     pushl %gs
 
-    movl %esp, %edx             // Save old stack pointer (user trapframe)
+    movl %esp, %edx             // Save old stack pointer (trapframe pointer)
+
+    cld                         // Clear direction flag (important before C code)
 
     movw $(KDATA_SEG), %ax      // Load kernel segment into segment registers
     movw %ax, %ds

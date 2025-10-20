@@ -2,11 +2,11 @@
  * CPE/CSC 159 - Operating System Pragmatics
  * California State University, Sacramento
  *
- * TTY Definitions (with scrollback support)
+ * TTY Definitions (Final Version - Phase 3)
  */
 
-#ifndef _TTY_H_
-#define _TTY_H_
+#ifndef TTY_H
+#define TTY_H
 
 #include "ringbuf.h"
 
@@ -21,15 +21,13 @@
 
 // Number of scrollback lines (extra credit)
 #ifndef TTY_SCROLLBACK
-#define TTY_SCROLLBACK 24
+#define TTY_SCROLLBACK 200
 #endif
 
-// Match VGA display dimension (used for TTY)
-#define VGA_WIDTH  80
-#define VGA_HEIGHT 25
-#define TTY_WIDTH  VGA_WIDTH
-#define TTY_HEIGHT VGA_HEIGHT
-#define TTY_BUF_SIZE (TTY_WIDTH * TTY_HEIGHT)
+// VGA screen dimensions
+#define TTY_WIDTH       80
+#define TTY_HEIGHT      25
+#define TTY_BUF_SIZE    (TTY_WIDTH * (TTY_HEIGHT + TTY_SCROLLBACK))
 
 /* -------------------------------------------------------------------------- */
 /*  Data Structure                                                            */
@@ -38,7 +36,7 @@
 typedef struct tty_t {
     int id;                             // TTY number
     char buf[TTY_BUF_SIZE];             // Visible screen buffer
-    ringbuf_t scrollback;               // Scrollback buffer (extra credit)
+    ringbuf_t scrollback;               // Scrollback buffer
 
     int refresh;                        // Needs redraw?
     int color_bg;                       // Background color
@@ -53,19 +51,13 @@ typedef struct tty_t {
 /*  Function Prototypes                                                       */
 /* -------------------------------------------------------------------------- */
 
-// Initializes all TTYs and registers periodic refresh
+// Initialization and management
 void tty_init(void);
+void tty_select(int tty);
+int  tty_get_active(void);
 
-// Select the active TTY
-void tty_select(int n);
-
-// Input character from keyboard or program
-void tty_input(char c);
-
-// Update buffer with one character
+// Character and screen handling
 void tty_update(char c);
-
-// Refresh the VGA display from the TTY buffer
 void tty_refresh(void);
 
 // Scrollback controls (Extra Credit)
@@ -78,5 +70,8 @@ void tty_scroll_bottom(void);
 void tty_change_fg_color(void);
 void tty_change_bg_color(void);
 
-#endif /* _TTY_H_ */
+// Write string to active TTY
+void tty_write(const char *msg);
+
+#endif /* TTY_H */
 

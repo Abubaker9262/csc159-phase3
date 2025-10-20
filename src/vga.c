@@ -1,3 +1,4 @@
+
 /**
  * CPE/CSC 159 - Operating System Pragmatics
  * California State University, Sacramento
@@ -166,7 +167,9 @@ void vga_cursor_disable(void) {
     vga_cursor_enabled_flag = false;
 }
 
-bool vga_cursor_enabled(void) { return vga_cursor_enabled_flag; }
+bool vga_cursor_enabled(void) {
+ return vga_cursor_enabled_flag; 
+}
 
 static void vga_cursor_update(int row, int col) {
     if (!vga_cursor_enabled_flag) return;
